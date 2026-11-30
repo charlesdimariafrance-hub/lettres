@@ -254,16 +254,18 @@ const URLS=new Map();
 /* Pages dessinées depuis le vrai PDF, à la taille exacte de l'écran (texte net) */
 const PDFS=new Map();
 function pdfDoc(key){if(!PDFS.has(key))PDFS.set(key,(async()=>{const b=await loadBin('f/'+key+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(key);throw e}));return PDFS.get(key)}
-function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12);return Math.max(400,Math.min(4800,Math.round(base*S.zoom*(devicePixelRatio||1))))}
+function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12),vv=(window.visualViewport&&visualViewport.scale)||1;return Math.max(400,Math.min(6000,Math.round(base*S.zoom*vv*(devicePixelRatio||1))))}
 async function renderPage(id,w){const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key);
-  const pg=await doc.getPage(+n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>16e6)sc=Math.sqrt(16e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
+  const pg=await doc.getPage(+n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>36e6)sc=Math.sqrt(36e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
   const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
   await pg.render({canvasContext:cx,viewport:vp}).promise;pg.cleanup();const bl=await new Promise(r=>c.toBlob(r,'image/png'));c.width=c.height=0;return URL.createObjectURL(bl)}
 const PDFU=[];
 function pdfUrl(p){const w=wantW(),k=p+'@'+w;if(!URLS.has(k)){URLS.set(k,renderPage(p.slice(4),w).catch(e=>{URLS.delete(k);throw e}));PDFU.push(k);
   while(PDFU.length>14){const o=PDFU.shift();const pr=URLS.get(o);URLS.delete(o);pr&&pr.then(u=>{if(!document.querySelector(`img[src="${u}"]`))URL.revokeObjectURL(u)}).catch(()=>{})}}return URLS.get(k)}
 let rzT=null;function rerenderPages(){clearTimeout(rzT);rzT=setTimeout(()=>document.querySelectorAll('img[data-b^="pdf:"]').forEach(el=>pdfUrl(el.dataset.b).then(u=>{if(el.src!==u)el.src=u}).catch(()=>{})),350)}
-addEventListener('resize',rerenderPages);
+addEventListener('resize',rerenderPages);if(window.visualViewport)visualViewport.addEventListener('resize',rerenderPages);
+/* Pincement du pavé tactile ou Ctrl + molette sur la page : c'est le zoom du site (la page est redessinée, nette) */
+addEventListener('wheel',e=>{if(!e.ctrlKey||!e.target.closest||!e.target.closest('#main,#ov')||!document.querySelector('.sheet'))return;e.preventDefault();setZoom(S.zoom*Math.exp(-e.deltaY*.01),e.clientX,e.clientY)},{passive:false});
 function blobUrl(p,type){if(p.startsWith('pdf:'))return pdfUrl(p);if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
 function retryLater(el){const n=+(el.dataset.try||0);if(n>=6)return;el.dataset.try=n+1;setTimeout(()=>{if(!el.isConnected)return;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))},15000)}
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const el=e.target;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))}),{rootMargin:'300px'});
