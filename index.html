@@ -246,12 +246,25 @@ function commitFiles(files,msg){const run=async()=>{
     const cm=await ghj('git/commits',{method:'POST',body:JSON.stringify({message:msg,tree:tree.sha,parents:[base]})});
     const r=await gh(`git/refs/heads/${BR}`,{method:'PATCH',body:JSON.stringify({sha:cm.sha})});if(r.ok)return;if(r.status!==422)throw{code:'http',status:r.status}}
   throw{code:'http',status:422}};const p=Q.then(run,run);Q=p.catch(()=>{});return p}
-const pageSrc=(id,th)=>'p/'+id+(th?'t':'')+'.bin';
+const pageSrc=(id,th)=>th?'p/'+id+'t.bin':'pdf:'+id;
 const PALETTE=['#1f68a8','#d8432f','#0f7a3d','#7b3fa0','#c77d00','#2a8c8c','#b8336a','#5a6b2a','#8a5a2b','#3b4fa8','#c0392b','#13795b'];
 function buildSeq(){const id=SEQ[S.i]?.id;SEQ=[];SECTIONS.forEach(s=>s.pages.forEach(n=>SEQ.push({id:pid(s.key,n),n,s})));const i=SEQ.findIndex(x=>x.id===id);S.i=i>=0?i:Math.max(0,Math.min(S.i,SEQ.length-1))}
 function saveDocs(){SECTIONS.forEach(s=>{s.bt=MAT[s.book]?.name||s.book});buildSeq();scheduleSave('d')}
 const URLS=new Map();
-function blobUrl(p,type){if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
+/* Pages dessinées depuis le vrai PDF, à la taille exacte de l'écran (texte net) */
+const PDFS=new Map();
+function pdfDoc(key){if(!PDFS.has(key))PDFS.set(key,(async()=>{const b=await loadBin('f/'+key+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(key);throw e}));return PDFS.get(key)}
+function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12);return Math.max(400,Math.min(4800,Math.round(base*S.zoom*(devicePixelRatio||1))))}
+async function renderPage(id,w){const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key);
+  const pg=await doc.getPage(+n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>16e6)sc=Math.sqrt(16e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
+  const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
+  await pg.render({canvasContext:cx,viewport:vp}).promise;pg.cleanup();const bl=await new Promise(r=>c.toBlob(r,'image/png'));c.width=c.height=0;return URL.createObjectURL(bl)}
+const PDFU=[];
+function pdfUrl(p){const w=wantW(),k=p+'@'+w;if(!URLS.has(k)){URLS.set(k,renderPage(p.slice(4),w).catch(e=>{URLS.delete(k);throw e}));PDFU.push(k);
+  while(PDFU.length>14){const o=PDFU.shift();const pr=URLS.get(o);URLS.delete(o);pr&&pr.then(u=>{if(!document.querySelector(`img[src="${u}"]`))URL.revokeObjectURL(u)}).catch(()=>{})}}return URLS.get(k)}
+let rzT=null;function rerenderPages(){clearTimeout(rzT);rzT=setTimeout(()=>document.querySelectorAll('img[data-b^="pdf:"]').forEach(el=>pdfUrl(el.dataset.b).then(u=>{if(el.src!==u)el.src=u}).catch(()=>{})),350)}
+addEventListener('resize',rerenderPages);
+function blobUrl(p,type){if(p.startsWith('pdf:'))return pdfUrl(p);if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
 function retryLater(el){const n=+(el.dataset.try||0);if(n>=6)return;el.dataset.try=n+1;setTimeout(()=>{if(!el.isConnected)return;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))},15000)}
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const el=e.target;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))}),{rootMargin:'300px'});
 function hydrate(root){root.querySelectorAll('[data-b]:not([src])').forEach(e=>io.observe(e))}
@@ -282,7 +295,7 @@ function mediaHTML(it,teacher){const k=mediaKind(it);if(!it.a)return'';const p=b
 
 /* ---------- Zoom (téléphone et ordinateur) ---------- */
 S.zoom=Math.min(4,Math.max(1,+LS.get('lt_z')||1));
-function applyZoom(){document.documentElement.style.setProperty('--z',S.zoom);document.body.classList.toggle('zoomed',S.zoom>1.001);document.querySelectorAll('.zlab').forEach(e=>e.textContent=Math.round(S.zoom*100)+' %')}
+function applyZoom(){document.documentElement.style.setProperty('--z',S.zoom);document.body.classList.toggle('zoomed',S.zoom>1.001);document.querySelectorAll('.zlab').forEach(e=>e.textContent=Math.round(S.zoom*100)+' %');rerenderPages()}
 function setZoom(z,cx,cy){
   z=Math.min(4,Math.max(1,z));if(Math.abs(z-1)<.04)z=1;const old=S.zoom;if(Math.abs(z-old)<.001)return;
   const sc=$('#ov').hidden?$('#main'):$('#ov'),r=sc.getBoundingClientRect();
@@ -366,7 +379,7 @@ function addPdf(){
     b.innerHTML=`<h3>Ajouter un PDF</h3><label>Matière<select id="dm">${matSelect(cur().s.book)}</select></label>${MATNEW}
       <label>Fichier PDF<input id="pf" type="file" accept="application/pdf,.pdf"></label>
       <label>Titre du document<input id="pt" placeholder="Ex. : Fascicule 2 · Système nominal"></label>
-      <p class="hint">Le site découpe le PDF en pages et le range dans la matière. Un document de 50 pages prend environ une minute.</p><div class="prog" hidden><i></i></div>`;
+      <p class="hint">Le site découpe le PDF en pages et le range dans la matière. Il garde le vrai PDF : les pages restent aussi nettes que dans ton lecteur PDF.</p><div class="prog" hidden><i></i></div>`;
     matFields(b);
     b.querySelector('#pf').onchange=e=>{const f=e.target.files[0];if(f&&!b.querySelector('#pt').value)b.querySelector('#pt').value=f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ')};
     const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Importer');c.onclick=close;
@@ -377,22 +390,21 @@ function addPdf(){
       const key='u'+Date.now().toString(36);if(!tok())return askToken();let batch=[],sent=[];
       const push=async()=>{if(!batch.length)return;ok.textContent='Envoi en ligne…';await commitFiles(batch,'PDF : '+title);sent.push(...batch.map(f=>f.path));batch=[]};
       try{
-        const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(await f.arrayBuffer())}).promise;const n=doc.numPages;
+        if(f.size>90*1048576)throw{code:'big'};const fbytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(fbytes.slice(0))}).promise;const n=doc.numPages;
         for(let i=1;i<=n;i++){
           ok.textContent=`Page ${i} / ${n}…`;pr.firstChild.style.width=(i-1)/n*100+'%';
-          const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:Math.min(3,1700/v0.width)});
+          const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:520/v0.width});
           const cv=document.createElement('canvas');cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);
           await pg.render({canvasContext:cx,viewport:vp}).promise;
-          const full=await new Promise(r=>cv.toBlob(r,'image/jpeg',.8));
-          const tc=document.createElement('canvas'),k=260/cv.width;tc.width=260;tc.height=Math.round(cv.height*k);tc.getContext('2d').drawImage(cv,0,0,tc.width,tc.height);
-          const th=await new Promise(r=>tc.toBlob(r,'image/jpeg',.72));
-          const id=pid(key,i);for(const[p,bl]of[[pageSrc(id),full],[pageSrc(id,1),th]]){const e=await enc(await bl.arrayBuffer());cPut(p,e.buffer);batch.push({path:p,bytes:e})}pg.cleanup();
-          if(batch.length>=24)await push()
+          const tc=document.createElement('canvas');tc.width=260;tc.height=Math.round(cv.height/2);tc.getContext('2d').drawImage(cv,0,0,tc.width,tc.height);
+          const th=await new Promise(r=>tc.toBlob(r,'image/jpeg',.75));
+          const p=pageSrc(pid(key,i),1),e=await enc(await th.arrayBuffer());cPut(p,e.buffer);batch.push({path:p,bytes:e});pg.cleanup()
         }
+        pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);cPut(fp,e.buffer);batch.push({path:fp,bytes:e})}
         await push();
         SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'}});saveDocs();
         OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`)
-      }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
+      }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='big'?'PDF trop lourd (90 Mo maximum) : coupe-le en deux.':e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
     };
     r.append(c,ok);b.append(r)
   })
@@ -405,7 +417,7 @@ function docMenu(s){
     const r=h('div','row'),d=h('button','danger','Supprimer ce document'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');let armed=false;
     d.onclick=async()=>{if(!armed){armed=true;d.textContent='Confirmer : supprimer définitivement';return}
       SECTIONS=SECTIONS.filter(x=>x!==s);saveDocs();close();render();toast('Document supprimé');
-      commitFiles(s.pages.flatMap(n=>[pageSrc(pid(s.key,n)),pageSrc(pid(s.key,n),1)]).map(path=>({path,del:1})),'Suppression : '+s.title).catch(e=>{if(e?.code==='token')askToken()})};
+      commitFiles([...s.pages.map(n=>pageSrc(pid(s.key,n),1)),'f/'+s.key+'.bin'].map(path=>({path,del:1})),'Suppression : '+s.title).catch(e=>{if(e?.code==='token')askToken()})};
     c.onclick=close;
     ok.onclick=()=>{const code=readMat(b);if(!code)return;const old=s.book;s.title=b.querySelector('#pt').value.trim()||s.title;
       const mf=b.querySelector('#mf').value.trim();if(mf&&code===old)MAT[old].name=mf;s.book=code;
@@ -757,7 +769,7 @@ function openCopy(c0){
   onClose=()=>render();
 }
 const addScript=src=>new Promise((ok,ko)=>{const sc=document.createElement('script');sc.src=src;sc.onload=ok;sc.onerror=ko;document.head.appendChild(sc)});
-let _pdfjs=null;function loadPdfJs(){return _pdfjs||(_pdfjs=(async()=>{await addScript('lib/pdf.min.js');await addScript('lib/pdf.worker.min.js');window.pdfjsLib.GlobalWorkerOptions.workerSrc='lib/pdf.worker.min.js';return window.pdfjsLib})().catch(e=>{_pdfjs=null;throw e}))}
+let _pdfjs=null;function loadPdfJs(){return _pdfjs||(_pdfjs=(async()=>{await addScript('lib/pdf.min.js');if(location.protocol==='file:')await addScript('lib/pdf.worker.min.js');window.pdfjsLib.GlobalWorkerOptions.workerSrc='lib/pdf.worker.min.js';return window.pdfjsLib})().catch(e=>{_pdfjs=null;throw e}))}
 async function shrink(file){
   const bmp=await createImageBitmap(file);const k=Math.min(1,1700/Math.max(bmp.width,bmp.height));
   const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
