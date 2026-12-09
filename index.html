@@ -46,6 +46,13 @@ main{flex:1;min-width:0;overflow:auto;position:relative}
 .sheet{position:relative;width:min(880px,100%);min-height:200px;background:var(--paper);box-shadow:var(--shadow);border-radius:2px;user-select:none;touch-action:pan-y}
 .sheet>img{display:block;width:100%;height:auto;pointer-events:none}
 .layer{position:absolute;inset:0}.layer.draw{cursor:crosshair;touch-action:none}
+.layer:not(.draw){pointer-events:none}.layer:not(.draw)>*{pointer-events:auto}.layer:not(.draw)>svg.pen{pointer-events:none}
+.textLayer{position:absolute;left:0;top:0;overflow:hidden;line-height:1;text-align:initial;-webkit-text-size-adjust:none;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;user-select:text;-webkit-user-select:text}
+.textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+.textLayer span.markedContent{top:0;height:0}
+.textLayer ::selection{background:rgba(30,110,255,.32);color:transparent}
+.textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:-1;cursor:default;user-select:none}
+.textLayer.selecting .endOfContent{top:0}
 .it{position:absolute;border:0;padding:0;background:transparent;border-radius:2px}
 .it.hl{mix-blend-mode:multiply;opacity:.4}
 .it.ul,.it.corr{background:transparent!important;border-bottom:3px solid}
@@ -115,7 +122,14 @@ details.doc>summary::-webkit-details-marker{display:none}
 details.doc>summary::before{content:'📄';font-size:13px}details.doc[open]>summary::before{content:'📖'}
 details.doc>summary span.tt{flex:1;min-width:0}details.doc>summary small{display:block;font:400 11.5px var(--body);color:var(--muted)}
 details.doc>summary .dm{padding:0 7px;border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1}
-details.doc[open]{border-color:var(--accent)}details.doc .mos{padding:0 7px 8px}
+details.doc[open]{border-color:var(--accent)}
+details.mat>summary .mn{flex:1;min-width:0;overflow-wrap:anywhere}
+details.mat>summary .tag{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.doc.livre{background:#fdf3e1;border-color:#e2b866}
+details.doc.livre>summary::before{content:'📕'}
+details.doc.livre[open]>summary::before{content:'📖'}
+details.doc.livre>summary .t1{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+details.doc.livre>summary small{color:#9a6a12}details.doc .mos{padding:0 7px 8px}
 .prog{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}.prog i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
 /* Porte d'entrée */
 #gate{position:fixed;inset:0;z-index:300;background:var(--bg);display:grid;place-items:center;padding:16px}
@@ -255,6 +269,15 @@ const URLS=new Map();
 const PDFS=new Map();
 function pdfDoc(key){if(!PDFS.has(key))PDFS.set(key,(async()=>{const b=await loadBin('f/'+key+'.bin');const lib=await loadPdfJs();return lib.getDocument({data:new Uint8Array(b)}).promise})().catch(e=>{PDFS.delete(key);throw e}));return PDFS.get(key)}
 function wantW(){const m=$('#main'),base=Math.min(880,(m&&m.clientWidth?m.clientWidth:innerWidth)-12),vv=(window.visualViewport&&visualViewport.scale)||1;return Math.max(400,Math.min(6000,Math.round(base*S.zoom*vv*(devicePixelRatio||1))))}
+/* Texte du PDF, invisible mais sélectionnable (pour copier des mots) */
+async function textLayer(el,id,before){try{const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const lib=await loadPdfJs(),doc=await pdfDoc(key),pg=await doc.getPage(+n),v=pg.getViewport({scale:1});
+  if(!el.isConnected&&!el.parentNode){}const tl=h('div','textLayer');el.insertBefore(tl,before);
+  const fit=()=>{const w=el.clientWidth;if(w)tl.style.setProperty('--scale-factor',w/v.width)};fit();new ResizeObserver(fit).observe(el);
+  const task=lib.renderTextLayer({textContentSource:await pg.getTextContent(),container:tl,viewport:v});await task.promise;
+  const eoc=h('div','endOfContent');tl.append(eoc);
+  tl.addEventListener('mousedown',()=>tl.classList.add('selecting'));addEventListener('mouseup',()=>tl.classList.remove('selecting'));
+  tl.addEventListener('pointerdown',e=>e.stopPropagation());
+ }catch(e){console.warn('texte',e)}}
 async function renderPage(id,w){const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key);
   const pg=await doc.getPage(+n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>36e6)sc=Math.sqrt(36e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
   const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
@@ -358,12 +381,13 @@ function renderSide(){
   for(const code of codes){
     const m=MAT[code],docs=SECTIONS.filter(s=>s.book===code);
     const md=h('details','mat');md.open=cur().s.book===code||OPEN.has('m:'+code);
-    md.append(h('summary','',`<span class="tag" style="background:${m.color}">${esc(code)}</span>${esc(m.name)}<em>${docs.length} doc.</em>`));
+    const ctag=code.split(/\s+/)[0],cname=(m.name&&m.name!==code?m.name:code.split(/\s+/).slice(1).join(' '))||'';
+    md.append(h('summary','',`<span class="tag" title="${esc(code)}" style="background:${m.color}">${esc(ctag)}</span><span class="mn">${esc(cname)}</span><em>${docs.length} doc.</em>`));
     md.ontoggle=()=>{md.open?OPEN.add('m:'+code):OPEN.delete('m:'+code)};
     const wrap=h('div','docs');
     for(const s of docs){
-      const box=h('details','doc');const n=S.copies.filter(c=>c.dossier===s.key).length;
-      const sm=h('summary','',`<span class="tt">${esc(s.title)}<small>${s.pages.length} pages${n?` · ${n} devoir${n>1?'s':''}`:''}</small></span>`);
+      const lv=isLivre(s),box=h('details','doc'+(lv?' livre':''));const n=S.copies.filter(c=>c.dossier===s.key).length;
+      const sm=h('summary','',`<span class="tt" title="${esc(s.title)}">${lv?`<span class="t1">${esc(shortT(s.title))}</span>`:esc(s.title)}<small>${lv?'Livre · ':''}${s.pages.length} pages${n?` · ${n} devoir${n>1?'s':''}`:''}</small></span>`);
       const dm=h('button','dm','⋯');dm.title='Renommer, changer de matière, supprimer';dm.onclick=e=>{e.preventDefault();e.stopPropagation();docMenu(s)};sm.append(dm);
       box.append(sm);
       const fill=()=>{if(box._f)return;box._f=1;box.append(mosaic(s));hydrate(box)};
@@ -408,17 +432,20 @@ function addPdf(){
     r.append(c,ok);b.append(r)
   })
 }
+const isLivre=s=>s.livre!==undefined?!!s.livre:s.pages.length>=100;
+const shortT=t=>String(t).split(/\s+--\s+/)[0].trim()||t;
 function docMenu(s){
   modal(b=>{
     b.innerHTML=`<h3>Document</h3><label>Titre<input id="pt" value="${esc(s.title)}"></label><label>Matière<select id="dm">${matSelect(s.book)}</select></label>${MATNEW}
-      <label>Nom complet de la matière<input id="mf" value="${esc(MAT[s.book]?.name||'')}"></label>`;
+      <label>Nom complet de la matière<input id="mf" value="${esc(MAT[s.book]?.name||'')}"></label>
+      <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="lv" ${isLivre(s)?'checked':''} style="width:auto"> Livre entier (roman…) : titre sur une ligne, autre couleur</label>`;
     matFields(b);
     const r=h('div','row'),d=h('button','danger','Supprimer ce document'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');let armed=false;
     d.onclick=async()=>{if(!armed){armed=true;d.textContent='Confirmer : supprimer définitivement';return}
       SECTIONS=SECTIONS.filter(x=>x!==s);saveDocs();close();render();toast('Document supprimé');
       commitFiles([...(s.lz?[]:s.pages.map(n=>pageSrc(pid(s.key,n),1))),'f/'+s.key+'.bin'].map(path=>({path,del:1})),'Suppression : '+s.title).catch(e=>{if(e?.code==='token')askToken()})};
     c.onclick=close;
-    ok.onclick=()=>{const code=readMat(b);if(!code)return;const old=s.book;s.title=b.querySelector('#pt').value.trim()||s.title;
+    ok.onclick=()=>{const code=readMat(b);if(!code)return;const old=s.book;s.title=b.querySelector('#pt').value.trim()||s.title;s.livre=b.querySelector('#lv').checked;
       const mf=b.querySelector('#mf').value.trim();if(mf&&code===old)MAT[old].name=mf;s.book=code;
       if(!SECTIONS.some(x=>x.book===old))delete MAT[old];saveDocs();close();render()};
     r.append(d,c,ok);b.append(r)
@@ -553,6 +580,7 @@ function sheet(path,store,teacherMedia){
   const el=h('div','sheet'),img=h('img');img.alt='';img.dataset.b=path;
   img.onload=()=>el.style.minHeight='0';
   const layer=h('div','layer');el.append(img,layer);
+  if(String(path).startsWith('pdf:'))textLayer(el,path.slice(4),layer);
   const items=()=>store.get();
   const P=(e,x,y)=>{e.style.left=x*100+'%';e.style.top=y*100+'%'};
   const draw=()=>{
