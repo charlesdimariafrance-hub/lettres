@@ -266,7 +266,12 @@ let rzT=null;function rerenderPages(){clearTimeout(rzT);rzT=setTimeout(()=>docum
 addEventListener('resize',rerenderPages);if(window.visualViewport)visualViewport.addEventListener('resize',rerenderPages);
 /* Pincement du pavé tactile ou Ctrl + molette sur la page : c'est le zoom du site (la page est redessinée, nette) */
 addEventListener('wheel',e=>{if(!e.ctrlKey||!e.target.closest||!e.target.closest('#main,#ov')||!document.querySelector('.sheet'))return;e.preventDefault();setZoom(S.zoom*Math.exp(-e.deltaY*.01),e.clientX,e.clientY)},{passive:false});
-function blobUrl(p,type){if(p.startsWith('pdf:'))return pdfUrl(p);if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
+function lazyThumb(p){const m=p.match(/^p\/(.*)-(\d{3})t\.bin$/);if(!m)return null;const s=SECTIONS.find(x=>x.key===m[1]);if(!s||!s.lz)return null;
+  return (async()=>{let b=await cGet('th:'+p);if(!b){const doc=await pdfDoc(m[1]);const pg=await doc.getPage(+m[2]),v=pg.getViewport({scale:260/pg.getViewport({scale:1}).width});
+    const cv=document.createElement('canvas');cv.width=Math.round(v.width);cv.height=Math.round(v.height);const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);
+    await pg.render({canvasContext:cx,viewport:v}).promise;pg.cleanup();b=await (await new Promise(r=>cv.toBlob(r,'image/jpeg',.75))).arrayBuffer();cPut('th:'+p,b)}
+    return URL.createObjectURL(new Blob([b],{type:'image/jpeg'}))})()}
+function blobUrl(p,type){if(p.startsWith('pdf:'))return pdfUrl(p);if(!URLS.has(p)){const lt=lazyThumb(p);if(lt)URLS.set(p,lt.catch(e=>{URLS.delete(p);throw e}))}if(!URLS.has(p))URLS.set(p,loadBin(p).then(b=>URL.createObjectURL(new Blob([b],{type:type||'image/jpeg'}))).catch(e=>{URLS.delete(p);throw e}));return URLS.get(p)}
 function retryLater(el){const n=+(el.dataset.try||0);if(n>=6)return;el.dataset.try=n+1;setTimeout(()=>{if(!el.isConnected)return;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))},15000)}
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const el=e.target;blobUrl(el.dataset.b,el.dataset.mt).then(u=>el.src=u).catch(()=>retryLater(el))}),{rootMargin:'300px'});
 function hydrate(root){root.querySelectorAll('[data-b]:not([src])').forEach(e=>io.observe(e))}
@@ -393,18 +398,10 @@ function addPdf(){
       const push=async()=>{if(!batch.length)return;ok.textContent='Envoi en ligne…';await commitFiles(batch,'PDF : '+title);sent.push(...batch.map(f=>f.path));batch=[]};
       try{
         if(f.size>90*1048576)throw{code:'big'};const fbytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(fbytes.slice(0))}).promise;const n=doc.numPages;
-        for(let i=1;i<=n;i++){
-          ok.textContent=`Page ${i} / ${n}…`;pr.firstChild.style.width=(i-1)/n*100+'%';
-          const pg=await doc.getPage(i),v0=pg.getViewport({scale:1}),vp=pg.getViewport({scale:520/v0.width});
-          const cv=document.createElement('canvas');cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);
-          await pg.render({canvasContext:cx,viewport:vp}).promise;
-          const tc=document.createElement('canvas');tc.width=260;tc.height=Math.round(cv.height/2);tc.getContext('2d').drawImage(cv,0,0,tc.width,tc.height);
-          const th=await new Promise(r=>tc.toBlob(r,'image/jpeg',.75));
-          const p=pageSrc(pid(key,i),1),e=await enc(await th.arrayBuffer());cPut(p,e.buffer);batch.push({path:p,bytes:e});pg.cleanup()
-        }
+        ok.textContent='Envoi en ligne…';
         pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);cPut(fp,e.buffer);batch.push({path:fp,bytes:e})}
         await push();
-        SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'}});saveDocs();
+        SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'},lz:1});saveDocs();
         OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`)
       }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='big'?'PDF trop lourd (90 Mo maximum) : coupe-le en deux.':e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
     };
@@ -419,7 +416,7 @@ function docMenu(s){
     const r=h('div','row'),d=h('button','danger','Supprimer ce document'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');let armed=false;
     d.onclick=async()=>{if(!armed){armed=true;d.textContent='Confirmer : supprimer définitivement';return}
       SECTIONS=SECTIONS.filter(x=>x!==s);saveDocs();close();render();toast('Document supprimé');
-      commitFiles([...s.pages.map(n=>pageSrc(pid(s.key,n),1)),'f/'+s.key+'.bin'].map(path=>({path,del:1})),'Suppression : '+s.title).catch(e=>{if(e?.code==='token')askToken()})};
+      commitFiles([...(s.lz?[]:s.pages.map(n=>pageSrc(pid(s.key,n),1))),'f/'+s.key+'.bin'].map(path=>({path,del:1})),'Suppression : '+s.title).catch(e=>{if(e?.code==='token')askToken()})};
     c.onclick=close;
     ok.onclick=()=>{const code=readMat(b);if(!code)return;const old=s.book;s.title=b.querySelector('#pt').value.trim()||s.title;
       const mf=b.querySelector('#mf').value.trim();if(mf&&code===old)MAT[old].name=mf;s.book=code;
