@@ -278,6 +278,26 @@ async function textLayer(el,id,before){try{const[,key,n]=id.match(/^(.*)-(\d{3})
   tl.addEventListener('mousedown',()=>tl.classList.add('selecting'));addEventListener('mouseup',()=>tl.classList.remove('selecting'));
   tl.addEventListener('pointerdown',e=>e.stopPropagation());
  }catch(e){console.warn('texte',e)}}
+/* Reconnaissance du texte d'une zone (pour les PDF scannés) : tout se passe sur l'ordinateur */
+const OCRL={fra:'Français',lat:'Latin',grc:'Grec ancien'};let _tw=null,_twl='';
+function tessWorker(l){if(_tw&&_twl===l)return _tw;if(_tw)_tw.then(w=>w.terminate()).catch(()=>{});_twl=l;
+  return _tw=(async()=>{await addScript('lib/tess/tesseract.min.js');return Tesseract.createWorker(l,1,{workerPath:'lib/tess/worker.min.js',corePath:'lib/tess/',langPath:'lib/tess/lang',gzip:true})})().catch(e=>{_tw=null;throw e})}
+async function ocrCanvas(path,img,x,y,w,hh){let src,W,H;
+  if(String(path).startsWith('pdf:')){const[,key,n]=path.slice(4).match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key),pg=await doc.getPage(+n),v0=pg.getViewport({scale:1});
+    const sc=Math.min(4,3000/v0.width),vp=pg.getViewport({scale:sc});W=Math.round(vp.width);H=Math.round(vp.height);
+    const c=document.createElement('canvas');c.width=W;c.height=H;const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,W,H);await pg.render({canvasContext:cx,viewport:vp}).promise;pg.cleanup();src=c}
+  else{src=img;W=img.naturalWidth;H=img.naturalHeight}
+  const cw=Math.max(1,Math.round(w*W)),ch=Math.max(1,Math.round(hh*H)),o=document.createElement('canvas');o.width=cw+40;o.height=ch+40;const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);
+  ox.drawImage(src,Math.round(x*W),Math.round(y*H),cw,ch,20,20,cw,ch);return o}
+function ocrRegion(path,img,x,y,w,hh){let lang=LS.get('lt_ocr')||'fra';const cvP=ocrCanvas(path,img,x,y,w,hh);
+  modal(b=>{b.innerHTML=`<h3>Texte reconnu</h3><label>Langue<select id="ol">${Object.entries(OCRL).map(([k,v])=>`<option value="${k}"${k===lang?' selected':''}>${v}</option>`).join('')}</select></label><p class="hint" id="os">Lecture en cours…</p><textarea id="ot" rows="7" style="width:100%"></textarea>`;
+    const r=h('div','row'),c=h('button','','Fermer'),cp=h('button','on','Copier');c.onclick=close;
+    cp.onclick=async()=>{const t=b.querySelector('#ot');try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();document.execCommand('copy')}toast('Texte copié ✓')};
+    const run=async()=>{const os=b.querySelector('#os'),ot=b.querySelector('#ot');os.textContent=_twl===lang?'Lecture en cours…':'Lecture en cours… (la première fois, quelques secondes de plus)';ot.value='';cp.disabled=true;
+      try{const wk=await tessWorker(lang),{data}=await wk.recognize(await cvP);ot.value=data.text.replace(/-\n(?=\p{Ll})/gu,'').replace(/\n{3,}/g,'\n\n').trim();os.textContent=ot.value?'Corrige si besoin, puis copie.':'Aucun texte trouvé dans cette zone.';cp.disabled=false}
+      catch(e){console.error(e);os.textContent='La lecture a échoué. Vérifie ta connexion et réessaie.'}};
+    b.querySelector('#ol').onchange=e=>{lang=e.target.value;LS.set('lt_ocr',lang);run()};
+    r.append(c,cp);b.append(r);run()})}
 async function renderPage(id,w){const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key);
   const pg=await doc.getPage(+n),v=pg.getViewport({scale:1});let sc=w/v.width;if(v.width*sc*v.height*sc>36e6)sc=Math.sqrt(36e6/(v.width*v.height));const vp=pg.getViewport({scale:sc});
   const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
@@ -467,7 +487,7 @@ function go(i){if(i<0||i>=SEQ.length)return;S.i=i;render();try{history.replaceSt
 /* ---------- Barre d'outils ---------- */
 function toolbar(onChange,o={}){
   const w=h('div','tools');if(!edit())return w;
-  const T=[['read','✋ Lire'],['hl','Surligner'],['ul','Souligner'],['corr','✓ Corriger'],['note','Note'],['audio','♪ Audio'],['video','▶ Vidéo'],['link','🔗 Lien'],['write','Aa Écrire'],['pen','✏ Dessin'],...(o.noImg?[]:[['img','🖼 Image'],['pdf','📄 PDF']]),['erase','Gomme']];
+  const T=[['read','✋ Lire'],['hl','Surligner'],['ul','Souligner'],['corr','✓ Corriger'],['note','Note'],['audio','♪ Audio'],['video','▶ Vidéo'],['link','🔗 Lien'],['write','Aa Écrire'],['pen','✏ Dessin'],['ocr','🔍 Texte'],...(o.noImg?[]:[['img','🖼 Image'],['pdf','📄 PDF']]),['erase','Gomme']];
   for(const[k,l]of T){const b=h('button',S.tool===k?'on':'',l);b.onclick=()=>{S.tool=k;onChange()};w.append(b)}
   w.append(h('span','sep'));
   for(const c of COLORS){const b=h('button','sw'+(S.color===c?' on':''));b.style.background=c;b.title='Couleur';b.setAttribute('aria-label','Couleur');b.onclick=()=>{S.color=c;onChange()};w.append(b)}
@@ -647,7 +667,7 @@ function sheet(path,store,teacherMedia){
       if(c){c.page=store.page;c.pos={x:p.x,y:p.y};scheduleSave('d');refresh();toast('Repère placé ✓')}ev.preventDefault();return}
     if(!edit()||S.tool==='read'||S.tool==='erase')return;
     const p=pos(ev);
-    if(['hl','ul','corr'].includes(S.tool)){st=p;tmp=h('div','temp');layer.append(tmp);layer.setPointerCapture(ev.pointerId);ev.preventDefault();return}
+    if(['hl','ul','corr','ocr'].includes(S.tool)){st=p;tmp=h('div','temp');layer.append(tmp);layer.setPointerCapture(ev.pointerId);ev.preventDefault();return}
     if(S.tool==='note')return modal(b=>{b.innerHTML='<h3>Nouvelle note</h3><label>Ce que l’élève lira<textarea id="tx" rows="5" placeholder="Explique la règle, donne un exemple…"></textarea></label>';const r=h('div','row'),c=h('button','','Annuler'),s=h('button','on','Placer la note');c.onclick=close;s.onclick=()=>{const v=$('#tx').value.trim();close();if(v)save([...items(),{t:'note',x:p.x,y:p.y,txt:v}])};r.append(c,s);b.append(r);setTimeout(()=>$('#tx').focus(),30)});
     if(S.tool==='pen'){pen={pts:[[p.x,p.y]]};const NS='http://www.w3.org/2000/svg';penEl=document.createElementNS(NS,'path');penEl.style.stroke=S.color;penEl.style.strokeWidth='3px';layer.querySelector('svg.pen').append(penEl);layer.setPointerCapture(ev.pointerId);ev.preventDefault();return}
     if(S.tool==='pdf')return pickFile('application/pdf,.pdf',async f=>{try{
@@ -671,7 +691,7 @@ function sheet(path,store,teacherMedia){
     if(!st)return;const p=pos(ev);tmp.style.cssText=`left:${Math.min(st.x,p.x)*100}%;top:${Math.min(st.y,p.y)*100}%;width:${Math.abs(p.x-st.x)*100}%;height:${Math.abs(p.y-st.y)*100}%`};
   layer.onpointerup=ev=>{if(pen){const pts=pen.pts.map(([x,y])=>[+x.toFixed(4),+y.toFixed(4)]);pen=null;penEl=null;if(pts.length===1)pts.push([pts[0][0]+.001,pts[0][1]]);save([...items(),{t:'pen',pts,c:S.color==='#ffd400'?'#d8432f':S.color,w:3}]);return}
     if(!st)return;const p=pos(ev),x=Math.min(st.x,p.x),y=Math.min(st.y,p.y),w=Math.abs(p.x-st.x);let hh=Math.abs(p.y-st.y);st=null;tmp.remove();
-    if(w<.01)return;if(S.tool!=='hl')hh=Math.max(hh,.006);else if(hh<.004)hh=.014;
+    if(w<.01)return;if(S.tool==='ocr'){if(hh>.004)ocrRegion(path,img,x,y,w,hh);return}if(S.tool!=='hl')hh=Math.max(hh,.006);else if(hh<.004)hh=.014;
     const it={t:S.tool,x,y,w,h:hh,c:S.tool==='corr'&&S.color==='#ffd400'?'#d8432f':S.color};
     const l=[...items(),it];save(l);if(it.t==='corr')openItem(l.length-1)};
   draw();el._draw=draw;hydrate(el);return el
