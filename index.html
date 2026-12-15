@@ -182,7 +182,9 @@ body{height:100dvh}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 }
 .srch{display:flex;gap:5px;margin:6px 0 4px}.srch input{flex:1;min-width:0;font:inherit;font-size:15px;padding:6px 8px;border:1px solid #c9c2b4;border-radius:6px}.srch button{border:1px solid #c9c2b4;background:#fff;border-radius:6px;padding:0 9px;cursor:pointer}
-.srchInfo{font-size:12px;color:#555;margin:0 0 6px}.srchInfo b{color:#2e9e5b}
+.srchInfo,.ocrInfo{font-size:12px;color:#555;margin:0 0 6px}.ocrInfo button{border:1px solid #c9c2b4;background:#fff;border-radius:5px;padding:0 6px;margin-left:4px;cursor:pointer}
+.ocrLayer{position:absolute;inset:0}.ocrLayer span{position:absolute;color:transparent;white-space:pre;line-height:1;overflow:hidden}.ocrLayer span::selection{background:rgba(46,111,183,.3)}
+mark.sw.now{background:rgba(46,158,91,.7);outline:2px solid #2e9e5b}.ocrLayer mark.sw{background:rgba(46,158,91,.38);color:transparent;border-radius:2px;padding:0}.ocrLayer mark.sw.now{background:rgba(46,158,91,.7)}.srchInfo b{color:#2e9e5b}
 .th .sh{position:absolute;right:3px;bottom:3px;min-width:15px;height:15px;border-radius:8px;background:#d8432f;border:1px solid #fff;color:#fff;font:700 9px/13px var(--body);font-style:normal;text-align:center;padding:0 3px;z-index:2}
 .th.hit{border-color:#2e9e5b}.th.nohit{opacity:.35}
 .textLayer mark.sw{background:rgba(46,158,91,.38);color:transparent;border-radius:2px;padding:0;margin:0}
@@ -392,12 +394,12 @@ function countIn(text,q){const t=nrm(text).replace(/\s+/g,' ');let k=0,i=0;while
 async function pageTexts(s){let T=await cGet('tx:'+s.key);if(Array.isArray(T)&&T.length)return T;T=[];
   const doc=await pdfDoc(s.key);for(let n=1;n<=doc.numPages;n++){try{const pg=await doc.getPage(n),tc=await pg.getTextContent();T[n]=tc.items.map(x=>x.str+(x.hasEOL?' ':'')).join(' ');pg.cleanup()}catch(e){T[n]=''}}
   cPut('tx:'+s.key,T);return T}
-async function doSearch(q){const run=++SRCH.run;q=nrm(q.trim()).replace(/\s+/g,' ');SRCH.q=q;SRCH.hits=new Map();SRCH.done=false;SRCH.pages=0;SRCH.total=0;
+async function doSearch(q){const run=++SRCH.run;q=nrm(q.trim()).replace(/\s+/g,' ');SRCH.q=q;HITPOS=-1;SRCH.hits=new Map();SRCH.done=false;SRCH.pages=0;SRCH.total=0;
   if(!q){renderSide();render();return}
   SRCH.info='Recherche…';renderSide();let i=0;
   for(const s of SECTIONS){if(run!==SRCH.run)return;i++;SRCH.info=`Recherche… ${i} / ${SECTIONS.length} documents`;updInfo();
     let T;try{T=await pageTexts(s)}catch(e){continue}
-    for(const n of s.pages){const k=countIn(T[Math.floor(n)]||'',q);if(k){SRCH.hits.set(pid(s.key,n),k);SRCH.pages++;SRCH.total+=k;OPEN.add(s.key);OPEN.add('m:'+s.book)}}}
+    for(const n of s.pages){let tx=T[Math.floor(n)]||'';if(tx.trim().length<20){const o=await cGet('ocr:'+pid(s.key,n));if(o&&o.text)tx=o.text}const k=countIn(tx,q);if(k){SRCH.hits.set(pid(s.key,n),k);SRCH.pages++;SRCH.total+=k;OPEN.add(s.key);OPEN.add('m:'+s.book)}}}
   if(run!==SRCH.run)return;SRCH.done=true;
   SRCH.info=SRCH.pages?`<b>${SRCH.total}</b> fois sur <b>${SRCH.pages}</b> page${SRCH.pages>1?'s':''}`:'Aucune page avec ce mot (les pages scannées sans texte ne sont pas lues).';
   renderSide();render()}
@@ -408,7 +410,45 @@ function searchBox(){const w=h('div','');const f=h('form','srch');
   const go_=h('button','','OK');go_.type='submit';const x=h('button','','✕');x.type='button';x.title='Effacer la recherche';
   x.onclick=()=>{SRCH.raw='';SRCH.info='';doSearch('')};
   f.onsubmit=e=>{e.preventDefault();SRCH.raw=inp.value;doSearch(inp.value)};
-  f.append(inp,go_,x);w.append(f);const inf=h('p','srchInfo');inf.innerHTML=SRCH.q?(SRCH.info||''):'';w.append(inf);return w}
+  const up=h('button','','▲'),dn=h('button','','▼');up.type=dn.type='button';up.title='Endroit précédent';dn.title='Endroit suivant';up.onclick=()=>hitStep(-1);dn.onclick=()=>hitStep(1);
+  f.append(inp,go_,up,dn,x);w.append(f);const inf=h('p','srchInfo');inf.innerHTML=SRCH.q?(SRCH.info||''):'';w.append(inf);const oi=h('p','ocrInfo');w.append(oi);setTimeout(ocrInfo);return w}
+/* ▲ ▼ : d'un endroit trouvé à l'autre, en commençant par le document ouvert */
+let HITPOS=-1;
+function hitList(){const out=[],c=cur(),i0=SEQ.findIndex(x=>x.s===c.s);
+  const order=[...SEQ.map((x,i)=>i).filter(i=>SEQ[i].s===c.s),...SEQ.map((x,i)=>i).filter(i=>SEQ[i].s!==c.s)];
+  for(const i of order){const k=SRCH.hits.get(SEQ[i].id)||0;for(let j=0;j<k;j++)out.push({i,j})}return out}
+async function hitStep(d){if(!SRCH.q||!SRCH.hits.size)return;const L=hitList();if(!L.length)return;
+  if(HITPOS<0||HITPOS>=L.length){const k=L.findIndex(o=>o.i>=S.i&&SEQ[o.i].s===cur().s);HITPOS=d>0?(k<0?0:k):(k<=0?L.length-1:k-1)}else HITPOS=(HITPOS+d+L.length)%L.length;
+  const o=L[HITPOS];if(o.i!==S.i)go(o.i);const inf=document.querySelector('#side .srchInfo');if(inf)inf.innerHTML=(SRCH.info||'')+` · <b>${HITPOS+1}</b> / ${L.length}`;
+  for(let t=0;t<40;t++){const w=document.querySelector(`.pgw[data-i="${o.i}"]`)||document;const ms=w.querySelectorAll('mark.sw');if(ms.length){const mk=ms[Math.min(o.j,ms.length-1)];
+      document.querySelectorAll('mark.sw.now').forEach(e=>e.classList.remove('now'));mk.classList.add('now');mk.scrollIntoView({block:'center'});return}
+    await new Promise(r=>setTimeout(r,100))}}
+/* Pages scannées : lecture du texte (OCR) en arrière-plan, une page à la fois, quand l'ordinateur est libre.
+   Le PDF ne change pas : le texte lu est posé dessous, invisible (recherche, surlignage, sélection). Gardé dans ce navigateur. */
+let ACT=Date.now();['pointerdown','keydown','wheel','touchstart'].forEach(t=>addEventListener(t,()=>ACT=Date.now(),{passive:true,capture:true}));
+addEventListener('scroll',()=>ACT=Date.now(),{passive:true,capture:true});
+const OCRBG={on:LS.get('lt_ocrbg')!==false,done:0,todo:0,w:null,busy:false};
+function bgWorker(){if(!OCRBG.w)OCRBG.w=(async()=>{await addScript('lib/tess/tesseract.min.js');return Tesseract.createWorker('fra',1,{workerPath:'lib/tess/worker.min.js',corePath:'lib/tess/',langPath:'lib/tess/lang',gzip:true})})().catch(e=>{OCRBG.w=null;throw e});return OCRBG.w}
+async function ocrQueue(){const c=cur(),docs=[...SECTIONS.filter(x=>c&&x===c.s),...SECTIONS.filter(x=>!c||x!==c.s)],q=[];
+  for(const s of docs){let T;try{T=await pageTexts(s)}catch(e){continue}for(const n of s.pages){if((T[Math.floor(n)]||'').trim().length<20)q.push({s,n,id:pid(s.key,n)})}}return q}
+async function ocrPage(o){const doc=await pdfDoc(o.s.key),pg=await doc.getPage(Math.floor(o.n)),v0=pg.getViewport({scale:1}),sc=Math.min(2.2,1800/v0.width),v=pg.getViewport({scale:sc});
+  const cv=document.createElement('canvas');cv.width=Math.round(v.width);cv.height=Math.round(v.height);const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);
+  await pg.render({canvasContext:cx,viewport:v}).promise;pg.cleanup();const wk=await bgWorker(),{data}=await wk.recognize(cv);const W=cv.width,H=cv.height;cv.width=cv.height=0;
+  const words=(data.words||[]).filter(x=>x.confidence>30&&x.text.trim()).map(x=>[+(x.bbox.x0/W).toFixed(4),+(x.bbox.y0/H).toFixed(4),+(x.bbox.x1/W).toFixed(4),+(x.bbox.y1/H).toFixed(4),x.text]);
+  await cPut('ocr:'+o.id,{text:(data.text||'').replace(/-\n(?=\p{Ll})/gu,''),words,ratio:H/W})}
+async function ocrLoop(){if(OCRBG.busy)return;OCRBG.busy=true;try{
+  const q=[];for(const o of await ocrQueue())if(!(await cGet('ocr:'+o.id)))q.push(o);OCRBG.todo=q.length;OCRBG.done=0;ocrInfo();
+  for(const o of q){while(!OCRBG.on||document.visibilityState==='hidden'||Date.now()-ACT<2500)await new Promise(r=>setTimeout(r,1000));
+    try{await ocrPage(o)}catch(e){console.warn('ocr',e)}OCRBG.done++;ocrInfo();await new Promise(r=>setTimeout(r,800))}
+  }finally{OCRBG.busy=false;ocrInfo()}}
+function ocrInfo(){const e=document.querySelector('#side .ocrInfo');if(!e)return;const left=OCRBG.todo-OCRBG.done;
+  e.innerHTML=OCRBG.todo?(left>0?`📖 Pages scannées lues : ${OCRBG.done} / ${OCRBG.todo} `:`📖 Pages scannées lues : ${OCRBG.todo} ✓ `):'';
+  if(OCRBG.todo&&left>0){const b=h('button','',OCRBG.on?'⏸':'▶');b.title=OCRBG.on?'Mettre la lecture en pause':'Reprendre la lecture';b.onclick=()=>{OCRBG.on=!OCRBG.on;LS.set('lt_ocrbg',OCRBG.on);ocrInfo()};e.append(b)}}
+setTimeout(function wait(){if(SECTIONS.length&&!$('#shell').hidden)ocrLoop();else setTimeout(wait,5000)},12000);
+async function ocrLayer(el,id,before){try{const o=await cGet('ocr:'+id);if(!o||!o.words||!o.words.length)return;
+  const tl=h('div','ocrLayer');const r=o.ratio||1.414;
+  for(const [x0,y0,x1,y1,t] of o.words){const sp=h('span');sp.textContent=t+' ';sp.style.left=x0*100+'%';sp.style.top=y0*100+'%';sp.style.width=(x1-x0)*100+'%';sp.style.height=(y1-y0)*100+'%';sp.style.fontSize=((y1-y0)*r*88).toFixed(2)+'cqw';tl.append(sp)}
+  el.insertBefore(tl,before);tl.addEventListener('pointerdown',e=>e.stopPropagation());if(SRCH.q)markWord(tl)}catch(e){}}
 function markWord(tl){const q=SRCH.q;if(!q)return;
   tl.querySelectorAll('span').forEach(sp=>{if(sp.children.length)return;const t=sp.textContent;if(!t)return;
     let nt='',map=[];for(let i=0;i<t.length;i++){const c=nrm(t[i]);for(const ch of c){nt+=ch;map.push(i)}}
@@ -638,7 +678,7 @@ function sheet(path,store,teacherMedia){
   const el=h('div','sheet'),img=h('img');img.alt='';img.dataset.b=path;
   img.onload=()=>el.style.minHeight='0';
   const layer=h('div','layer');el.append(img,layer);
-  if(String(path).startsWith('pdf:'))textLayer(el,path.slice(4),layer);
+  if(String(path).startsWith('pdf:')){textLayer(el,path.slice(4),layer);ocrLayer(el,path.slice(4),layer)}
   const items=()=>store.get();
   const P=(e,x,y)=>{e.style.left=x*100+'%';e.style.top=y*100+'%'};
   const draw=()=>{
