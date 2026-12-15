@@ -181,6 +181,11 @@ body{height:100dvh}
   #pnav .zc button{min-width:42px}#pnav .zc .zlab{min-width:56px;font-size:14px}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 }
+.srch{display:flex;gap:5px;margin:6px 0 4px}.srch input{flex:1;min-width:0;font:inherit;font-size:15px;padding:6px 8px;border:1px solid #c9c2b4;border-radius:6px}.srch button{border:1px solid #c9c2b4;background:#fff;border-radius:6px;padding:0 9px;cursor:pointer}
+.srchInfo{font-size:12px;color:#555;margin:0 0 6px}.srchInfo b{color:#2e9e5b}
+.th .sh{position:absolute;right:3px;bottom:3px;min-width:15px;height:15px;border-radius:8px;background:#d8432f;border:1px solid #fff;color:#fff;font:700 9px/13px var(--body);font-style:normal;text-align:center;padding:0 3px;z-index:2}
+.th.hit{border-color:#2e9e5b}.th.nohit{opacity:.35}
+.textLayer mark.sw{background:rgba(46,158,91,.38);color:transparent;border-radius:2px;padding:0;margin:0}
 </style></head>
 <body>
 <div id="gate"><form class="door" id="door" autocomplete="off">
@@ -274,6 +279,7 @@ async function textLayer(el,id,before){try{const[,key,n]=id.match(/^(.*)-(\d{3})
   if(!el.isConnected&&!el.parentNode){}const tl=h('div','textLayer');el.insertBefore(tl,before);
   const fit=()=>{const w=el.clientWidth;if(w)tl.style.setProperty('--scale-factor',w/v.width)};fit();new ResizeObserver(fit).observe(el);
   const task=lib.renderTextLayer({textContentSource:await pg.getTextContent(),container:tl,viewport:v});await task.promise;
+  if(SRCH.q)markWord(tl);
   const eoc=h('div','endOfContent');tl.append(eoc);
   tl.addEventListener('mousedown',()=>tl.classList.add('selecting'));addEventListener('mouseup',()=>tl.classList.remove('selecting'));
   tl.addEventListener('pointerdown',e=>e.stopPropagation());
@@ -378,15 +384,45 @@ document.addEventListener('pointerup',e=>{
 function menu(v){$('#side').classList.toggle('open',v);$('#scrim').hidden=!v;if(v){const c=$('#side .th.cur');if(c)c.scrollIntoView({block:'center'})}}
 $('#scrim').onclick=()=>menu(false);
 
+/* ---------- Recherche : mot dans toutes les pages (texte des PDF, gardé dans ce navigateur) ---------- */
+const SRCH={q:'',hits:new Map(),done:false,run:0};
+const nrm=t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+function countIn(text,q){const t=nrm(text).replace(/\s+/g,' ');let k=0,i=0;while((i=t.indexOf(q,i))>=0){k++;i+=q.length}return k}
+async function pageTexts(s){let T=await cGet('tx:'+s.key);if(Array.isArray(T)&&T.length)return T;T=[];
+  const doc=await pdfDoc(s.key);for(let n=1;n<=doc.numPages;n++){try{const pg=await doc.getPage(n),tc=await pg.getTextContent();T[n]=tc.items.map(x=>x.str+(x.hasEOL?' ':'')).join(' ');pg.cleanup()}catch(e){T[n]=''}}
+  cPut('tx:'+s.key,T);return T}
+async function doSearch(q){const run=++SRCH.run;q=nrm(q.trim()).replace(/\s+/g,' ');SRCH.q=q;SRCH.hits=new Map();SRCH.done=false;SRCH.pages=0;SRCH.total=0;
+  if(!q){renderSide();render();return}
+  SRCH.info='Recherche…';renderSide();let i=0;
+  for(const s of SECTIONS){if(run!==SRCH.run)return;i++;SRCH.info=`Recherche… ${i} / ${SECTIONS.length} documents`;updInfo();
+    let T;try{T=await pageTexts(s)}catch(e){continue}
+    for(const n of s.pages){const k=countIn(T[Math.floor(n)]||'',q);if(k){SRCH.hits.set(pid(s.key,n),k);SRCH.pages++;SRCH.total+=k;OPEN.add(s.key);OPEN.add('m:'+s.book)}}}
+  if(run!==SRCH.run)return;SRCH.done=true;
+  SRCH.info=SRCH.pages?`<b>${SRCH.total}</b> fois sur <b>${SRCH.pages}</b> page${SRCH.pages>1?'s':''}`:'Aucune page avec ce mot (les pages scannées sans texte ne sont pas lues).';
+  renderSide();render()}
+function updInfo(){const e=document.querySelector('#side .srchInfo');if(e)e.innerHTML=SRCH.info||''}
+function searchBox(){const w=h('div','');const f=h('form','srch');
+  const inp=h('input');inp.type='search';inp.placeholder='🔎 Rechercher un mot';inp.value=SRCH.raw||'';inp.setAttribute('aria-label','Rechercher un mot');
+  inp.addEventListener('keydown',e=>e.stopPropagation());
+  const go_=h('button','','OK');go_.type='submit';const x=h('button','','✕');x.type='button';x.title='Effacer la recherche';
+  x.onclick=()=>{SRCH.raw='';SRCH.info='';doSearch('')};
+  f.onsubmit=e=>{e.preventDefault();SRCH.raw=inp.value;doSearch(inp.value)};
+  f.append(inp,go_,x);w.append(f);const inf=h('p','srchInfo');inf.innerHTML=SRCH.q?(SRCH.info||''):'';w.append(inf);return w}
+function markWord(tl){const q=SRCH.q;if(!q)return;
+  tl.querySelectorAll('span').forEach(sp=>{if(sp.children.length)return;const t=sp.textContent;if(!t)return;
+    let nt='',map=[];for(let i=0;i<t.length;i++){const c=nrm(t[i]);for(const ch of c){nt+=ch;map.push(i)}}
+    nt=nt.replace(/\s/g,' ');let i=nt.indexOf(q);if(i<0)return;const parts=[];let last=0;
+    while(i>=0){const a=map[i],b=map[i+q.length-1]+1;if(a>=last){parts.push(esc(t.slice(last,a)),'<mark class="sw">'+esc(t.slice(a,b))+'</mark>');last=b}i=nt.indexOf(q,i+q.length)}
+    parts.push(esc(t.slice(last)));sp.innerHTML=parts.join('')})}
 /* ---------- Mosaïque ---------- */
 const OPEN=new Set();
 function mosaic(s){
   const g=h('div','mos');
   for(const n of s.pages){
-    const id=pid(s.key,n),b=h('button','th'+(cur().id===id?' cur':''));
+    const id=pid(s.key,n),hc=SRCH.q?(SRCH.hits.get(id)||0):-1,b=h('button','th'+(cur().id===id?' cur':'')+(hc>0?' hit':hc===0&&SRCH.done?' nohit':''));
     const rem=(S.ann[id]||[]).filter(hasContent).length;
     b.title=(s.marks[n]||markFor(s,n))+' · page '+pn(n);
-    b.innerHTML=`<img data-b="${pageSrc(id,1)}" alt="">${s.marks[n]?`<span class="lab">${esc(s.marks[n])}</span>`:''}${rem?`<i class="dot">${rem}</i>`:(S.ann[id]||[]).length?'<i class="dot"></i>':''}${(()=>{const k=S.copies.filter(x=>x.page===id).length;return k?`<i class="cd" title="Devoir corrigé">✎${k>1?k:''}</i>`:''})()}`;
+    b.innerHTML=`<img data-b="${pageSrc(id,1)}" alt="">${hc>0?`<i class="sh" title="${hc} fois « ${esc(SRCH.q)} »">${hc}</i>`:''}${s.marks[n]?`<span class="lab">${esc(s.marks[n])}</span>`:''}${rem?`<i class="dot">${rem}</i>`:(S.ann[id]||[]).length?'<i class="dot"></i>':''}${(()=>{const k=S.copies.filter(x=>x.page===id).length;return k?`<i class="cd" title="Devoir corrigé">✎${k>1?k:''}</i>`:''})()}`;
     b.onclick=()=>{menu(false);S.view='livre';go(SEQ.findIndex(x=>x.id===id))};
     g.append(b)
   }
@@ -396,6 +432,7 @@ function renderSide(){
   const a=$('#side'),st=a.scrollTop;a.innerHTML='';
   const xs=h('button','closeSide','✕ Fermer');xs.onclick=()=>menu(false);a.append(xs);
   const add=h('button','on addDoc','＋ Ajouter un PDF');add.onclick=()=>addPdf();a.append(add);
+  a.append(searchBox());
   if(!SECTIONS.length)a.append(h('p','hint','Aucun document pour l’instant.'));
   const codes=Object.keys(MAT).filter(c=>SECTIONS.some(s=>s.book===c));
   for(const code of codes){
