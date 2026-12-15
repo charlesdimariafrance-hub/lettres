@@ -186,6 +186,7 @@ body{height:100dvh}
 .th .sh{position:absolute;right:3px;bottom:3px;min-width:15px;height:15px;border-radius:8px;background:#d8432f;border:1px solid #fff;color:#fff;font:700 9px/13px var(--body);font-style:normal;text-align:center;padding:0 3px;z-index:2}
 .th.hit{border-color:#2e9e5b}.th.nohit{opacity:.35}
 .textLayer mark.sw{background:rgba(46,158,91,.38);color:transparent;border-radius:2px;padding:0;margin:0}
+.pstack{display:flex;flex-direction:column;align-items:center;gap:18px;width:100%}.pgw{width:calc(min(880px,100%) * var(--z,1));flex-shrink:0;background:var(--paper);box-shadow:var(--shadow)}.pgw.built{background:none;box-shadow:none}.pgw>.sheet{width:100%}.pgw.built:not([style*=aspect])>.sheet{min-height:0}.pgw[style*=aspect]>.sheet{height:100%}
 </style></head>
 <body>
 <div id="gate"><form class="door" id="door" autocomplete="off">
@@ -421,15 +422,15 @@ function mosaic(s){
   for(const n of s.pages){
     const id=pid(s.key,n),hc=SRCH.q?(SRCH.hits.get(id)||0):-1,b=h('button','th'+(cur().id===id?' cur':'')+(hc>0?' hit':hc===0&&SRCH.done?' nohit':''));
     const rem=(S.ann[id]||[]).filter(hasContent).length;
-    b.title=(s.marks[n]||markFor(s,n))+' · page '+pn(n);
+    b.title=(s.marks[n]||markFor(s,n))+' · page '+pn(n);b.dataset.id=id;
     b.innerHTML=`<img data-b="${pageSrc(id,1)}" alt="">${hc>0?`<i class="sh" title="${hc} fois « ${esc(SRCH.q)} »">${hc}</i>`:''}${s.marks[n]?`<span class="lab">${esc(s.marks[n])}</span>`:''}${rem?`<i class="dot">${rem}</i>`:(S.ann[id]||[]).length?'<i class="dot"></i>':''}${(()=>{const k=S.copies.filter(x=>x.page===id).length;return k?`<i class="cd" title="Devoir corrigé">✎${k>1?k:''}</i>`:''})()}`;
     b.onclick=()=>{menu(false);S.view='livre';go(SEQ.findIndex(x=>x.id===id))};
     g.append(b)
   }
   return g
 }
-function renderSide(){
-  const a=$('#side'),st=a.scrollTop;a.innerHTML='';
+function renderSide(force){
+  const a=$('#side');const sg=sideSig();if(!force&&sg===SIDESIG&&a.childElementCount){sideCur();return}SIDESIG=sg;const st=a.scrollTop;a.innerHTML='';
   const xs=h('button','closeSide','✕ Fermer');xs.onclick=()=>menu(false);a.append(xs);
   const add=h('button','on addDoc','＋ Ajouter un PDF');add.onclick=()=>addPdf();a.append(add);
   a.append(searchBox());
@@ -519,7 +520,7 @@ function renderTabs(){
   const c=h('button','','Réglages');c.onclick=settings;t.append(c)
 }
 function setView(v){S.view=v;S.tool='read';render()}
-function go(i){if(i<0||i>=SEQ.length)return;S.i=i;render();try{history.replaceState(null,'','#'+cur().id)}catch(e){}$('#main').scrollTop=0;$('#main').scrollLeft=0}
+function go(i){if(i<0||i>=SEQ.length)return;if(S.view==='livre'&&LIVE&&LIVE.has(i)&&SEQ[i].s===LIVE.s&&$('#main .pstack')){LIVE.to(i);return}S.i=i;render();try{history.replaceState(null,'','#'+cur().id)}catch(e){}$('#main').scrollTop=0;$('#main').scrollLeft=0}
 
 /* ---------- Barre d'outils ---------- */
 function toolbar(onChange,o={}){
@@ -778,7 +779,7 @@ function renderLivre(m){
   if(!SEQ.length){const st=h('div','stage');const e=h('div','empty','<h3>Aucun document</h3>Ajoute ton premier PDF : le site le découpe en pages et le range dans sa matière.<br><br>');const b=h('button','on','＋ Ajouter un PDF');b.onclick=()=>addPdf();e.append(b);st.append(e);m.append(st);return}
   const c=cur(),s=c.s,mk=markFor(s,c.n);
   const bar=h('div','bar');
-  bar.append(h('div','where',`${esc(s.title)}<small>${esc(s.bt)} · ${esc(mk)} · page ${pn(c.n)}</small>`));
+  const whr=h('div','where',`${esc(s.title)}<small>${esc(s.bt)} · ${esc(mk)} · page ${pn(c.n)}</small>`);bar.append(whr);
   const prev=h('button','pn','←'),next=h('button','pn','→');prev.title='Page précédente';next.title='Page suivante';prev.disabled=S.i===0;next.disabled=S.i===SEQ.length-1;prev.onclick=()=>go(S.i-1);next.onclick=()=>go(S.i+1);
   const tb=h('span');const redraw=()=>{tb.innerHTML='';tb.append(toolbar(redraw));bookSheet&&bookSheet._draw()};redraw();
   const mkb=h('button','','🏷 Repère');mkb.title='Donner un nom à cette page dans la mosaïque';mkb.onclick=setMark;
@@ -794,9 +795,8 @@ function renderLivre(m){
   const linked=S.copies.filter(x=>x.page===c.id);
   if(linked.length){const l=h('button','pill',`${linked.length} devoir${linked.length>1?'s':''} corrigé${linked.length>1?'s':''} sur cette page →`);l.onclick=()=>openCopy(linked[0]);stg.append(l)}
   const rm=h('div','remarks');rm.id='remarks';rm.hidden=true;stg.append(rm);
-  bookSheet=sheet(pageSrc(c.id),bookStore(c.id));stg.append(bookSheet);
-  const pins=h('div','cmk');bookSheet.append(pins);bookSheet._marks=pins;
   m.append(stg);
+  pageStack(stg,s,{whr,prev,next,np,nn,pg});
   const L=h('button','side','‹'),Rr=h('button','side','›');L.style.left=innerWidth>860?'316px':'8px';Rr.style.right='max(70px,env(safe-area-inset-right,0px))';L.onclick=()=>go(S.i-1);Rr.onclick=()=>go(S.i+1);L.ariaLabel='Page précédente';Rr.ariaLabel='Page suivante';m.append(L,Rr);
   if(SEQ[S.i+1])blobUrl(pageSrc(SEQ[S.i+1].id)).then(u=>{const im=new Image();im.src=u}).catch(()=>{})
 }
@@ -807,6 +807,38 @@ function dossierPicker(){
   sel.onchange=()=>{const x=SECTIONS.find(y=>y.key===sel.value);S.i=SEQ.findIndex(q=>q.s===x);render()};return sel
 }
 
+/* ---------- Défilement continu dans un document (comme un lecteur PDF) ----------
+   Les pages sont l'une sous l'autre. Seules les pages proches de l'écran sont construites ;
+   les pages éloignées sont mises de côté (vidées) et reconstruites quand on y revient. */
+let LIVE=null;
+function pageStack(stg,s,ui){
+  const m=$('#main'),list=SEQ.map((x,i)=>({x,i})).filter(o=>o.x.s===s),W=new Map(),stack=h('div','pstack');
+  let ratio=1.4142;
+  const mk=(w)=>{if(w._sh)return w._sh;const id=SEQ[+w.dataset.i].id,sh=sheet(pageSrc(id),bookStore(id));const pins=h('div','cmk');sh.append(pins);sh._marks=pins;
+    w.textContent='';w.append(sh);w._sh=sh;w.classList.add('built');
+    const im=sh.querySelector('img');if(im)im.addEventListener('load',()=>{w.style.aspectRatio='';if(im.naturalWidth){const r=im.naturalHeight/im.naturalWidth;if(Math.abs(r-ratio)>.01){ratio=r;W.forEach(x=>{if(!x._sh&&!x._r)x.style.aspectRatio='1/'+ratio})}}},{once:true});
+    if(+w.dataset.i===S.i){bookSheet=sh;drawPins()}return sh};
+  const drop=(w)=>{if(!w._sh||+w.dataset.i===S.i)return;const r=w.offsetHeight/Math.max(1,w.offsetWidth);w._r=r;w.style.aspectRatio='1/'+r;w.textContent='';w._sh=null;w.classList.remove('built')};
+  for(const {i} of list){const w=h('div','pgw');w.dataset.i=i;w.style.aspectRatio='1/'+ratio;W.set(i,w);stack.append(w)}
+  stg.append(stack);
+  const near=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)mk(e.target)}),{root:m,rootMargin:'1400px 0px'});
+  const far=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)drop(e.target)}),{root:m,rootMargin:'5000px 0px'});
+  W.forEach(w=>{near.observe(w);far.observe(w)});
+  const setCur=(i)=>{if(i===S.i)return;S.i=i;const c=cur(),w=W.get(i);bookSheet=w&&(w._sh||mk(w));
+    ui.whr.innerHTML=`${esc(s.title)}<small>${esc(s.bt)} · ${esc(markFor(s,c.n))} · page ${pn(c.n)}</small>`;ui.pg.textContent=`☰ p. ${pn(c.n)}`;
+    ui.prev.disabled=ui.np.disabled=S.i===0;ui.next.disabled=ui.nn.disabled=S.i===SEQ.length-1;
+    try{history.replaceState(null,'','#'+c.id)}catch(e){}sideCur();renderRemarks();drawPins()};
+  let rq=0;const onScroll=()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;if(LIVE!==api)return;const y=m.getBoundingClientRect().top+m.clientHeight*.35;
+    for(const w of W.values()){const r=w.getBoundingClientRect();if(r.top<=y&&r.bottom>y){setCur(+w.dataset.i);break}}})};
+  m.addEventListener('scroll',onScroll,{passive:true});
+  const api={s,has:i=>W.has(i),to:(i)=>{const w=W.get(i);if(!w)return;mk(w);setCur(i);w.scrollIntoView({block:'start'});m.scrollTop-=8},stop:()=>{near.disconnect();far.disconnect();m.removeEventListener('scroll',onScroll)}};
+  if(LIVE)LIVE.stop();LIVE=api;
+  const w0=W.get(S.i);if(w0){mk(w0);requestAnimationFrame(()=>{w0.scrollIntoView({block:'start'});m.scrollTop-=8})}
+}
+/* La mosaïque n'est reconstruite que si son contenu change ; sinon on déplace seulement la vignette « en cours ». */
+function sideCur(){const id=cur()&&cur().id;document.querySelectorAll('#side .th.cur').forEach(e=>e.classList.remove('cur'));const t=id&&document.querySelector(`#side .th[data-id="${CSS.escape(id)}"]`);if(t){t.classList.add('cur');t.scrollIntoView({block:'nearest'})}}
+let SIDESIG='';
+function sideSig(){return JSON.stringify([SECTIONS.map(x=>[x.key,x.title,x.book,x.pages.length,x.marks]),Object.keys(MAT),Object.entries(S.ann).map(([k,l])=>k+':'+l.length+':'+l.filter(hasContent).length),S.copies.map(c=>c.page+c.dossier),SRCH.q,SRCH.done,SRCH.hits.size,SRCH.info,cur()&&cur().s.key])}
 /* ---------- Devoirs ---------- */
 function renderCopies(m){
   const s=curDossier();
@@ -906,6 +938,7 @@ function settings(){
 
 /* ---------- Rendu ---------- */
 function render(){
+  if(LIVE){LIVE.stop();LIVE=null}
   renderTabs();renderSide();const m=$('#main');m.innerHTML='';bookSheet=null;$('#pnav').hidden=true;
   if(S.view==='copies'&&SEQ.length)renderCopies(m);else{S.view='livre';renderLivre(m)}
   refresh();drawPins();
