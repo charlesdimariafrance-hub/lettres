@@ -585,6 +585,24 @@ function docMenu(s){
     r.append(d,c,ok);b.append(ins,r)
   })
 }
+/* Pages scannées déjà lues : le surlignage s'accroche aux mots, dans l'ordre de lecture */
+async function snapWords(id,a,b,t,c){const o=await cGet('ocr:'+id);if(!o||!o.words||!o.words.length)return null;
+  const W=o.words.map(([x0,y0,x1,y1])=>({x0,y0,x1,y1,cy:(y0+y1)/2,hh:y1-y0})).sort((p,q)=>p.cy-q.cy);
+  const lines=[];for(const w of W){const L=lines[lines.length-1];if(L&&Math.abs(w.cy-L.cy)<Math.max(w.hh,L.hh)*.6){L.w.push(w);L.cy=(L.cy*(L.w.length-1)+w.cy)/L.w.length;L.hh=Math.max(L.hh,w.hh)}else lines.push({cy:w.cy,hh:w.hh,w:[w]})}
+  const near=y=>{let k=-1,d=1e9;lines.forEach((L,i)=>{const dd=Math.abs(L.cy-y);if(dd<d){d=dd;k=i}});return d<=lines[k].hh*1.2?k:-1};
+  let s0=a,e0=b;if(b.y<a.y-.003||(Math.abs(b.y-a.y)<=.003&&b.x<a.x)){s0=b;e0=a}
+  let i0=near(s0.y),i1=near(e0.y);if(i0<0||i1<0)return null;if(i1<i0)[i0,i1]=[i1,i0];
+  const out=[];for(let i=i0;i<=i1;i++){let ws=lines[i].w;
+    if(i0===i1){const l=Math.min(s0.x,e0.x),r=Math.max(s0.x,e0.x);ws=ws.filter(w=>w.x1>l&&w.x0<r)}
+    else if(i===i0)ws=ws.filter(w=>w.x1>s0.x);else if(i===i1)ws=ws.filter(w=>w.x0<e0.x);
+    if(!ws.length)continue;const x0=Math.min(...ws.map(w=>w.x0)),x1=Math.max(...ws.map(w=>w.x1)),y0=Math.min(...ws.map(w=>w.y0)),y1=Math.max(...ws.map(w=>w.y1));
+    out.push(t==='ul'?{t,x:x0,y:y1+.001,w:x1-x0,h:.004,c}:{t,x:x0-.002,y:y0-.002,w:x1-x0+.004,h:y1-y0+.004,c})}
+  return out}
+/* Bouton : lire tout de suite le texte de la page affichée (page scannée) */
+async function readNow(btn){const c=cur();if(!c.id)return;const s=c.s,n=c.n;btn.disabled=true;btn.textContent='Lecture…';
+  try{let T={};try{T=await pageTexts(s)}catch(e){}if((T[Math.floor(n)]||'').trim().length>=20){toast('Cette page a déjà son texte : tu peux le sélectionner dans « Lire ».');return}
+    await ocrPage({s,n,id:c.id});toast('Texte lu ✓ : tu peux le sélectionner, le chercher et le surligner mot à mot.');render()}
+  catch(e){console.error(e);toast('La lecture a échoué.')}finally{btn.disabled=false;btn.textContent='📖 Lire cette page maintenant'}}
 /* Insérer des pages d'un autre PDF (le livre complet) avant la première page ; notes et surlignages suivent */
 function insertFront(s){
   modal(b=>{
@@ -841,9 +859,10 @@ function sheet(path,store,teacherMedia){
   layer.onpointermove=ev=>{if(pen){const p=pos(ev),q=pen.pts[pen.pts.length-1];if(Math.hypot(p.x-q[0],p.y-q[1])>.0015){pen.pts.push([p.x,p.y]);penEl.setAttribute('d',penD(pen.pts))}return}
     if(!st)return;const p=pos(ev);tmp.style.cssText=`left:${Math.min(st.x,p.x)*100}%;top:${Math.min(st.y,p.y)*100}%;width:${Math.abs(p.x-st.x)*100}%;height:${Math.abs(p.y-st.y)*100}%`};
   layer.onpointerup=ev=>{if(pen){const pts=pen.pts.map(([x,y])=>[+x.toFixed(4),+y.toFixed(4)]);pen=null;penEl=null;if(pts.length===1)pts.push([pts[0][0]+.001,pts[0][1]]);save([...items(),{t:'pen',pts,c:S.color==='#ffd400'?'#d8432f':S.color,w:3}]);return}
-    if(!st)return;const p=pos(ev),x=Math.min(st.x,p.x),y=Math.min(st.y,p.y),w=Math.abs(p.x-st.x);let hh=Math.abs(p.y-st.y);st=null;tmp.remove();
+    if(!st)return;const st0=st,p=pos(ev),x=Math.min(st.x,p.x),y=Math.min(st.y,p.y),w=Math.abs(p.x-st.x);let hh=Math.abs(p.y-st.y);st=null;tmp.remove();
     if(w<.01)return;if(S.tool==='ocr'){if(hh>.004)ocrRegion(path,img,x,y,w,hh);return}if(S.tool!=='hl')hh=Math.max(hh,.006);else if(hh<.004)hh=.014;
     const it={t:S.tool,x,y,w,h:hh,c:S.tool==='corr'&&S.color==='#ffd400'?'#d8432f':S.color};
+    if((it.t==='hl'||it.t==='ul')&&store.page){const a0=st0,b0=p;snapWords(store.page,a0,b0,it.t,it.c).then(L=>save([...items(),...(L&&L.length?L:[it])]));return}
     const l=[...items(),it];save(l);if(it.t==='corr')openItem(l.length-1)};
   draw();el._draw=draw;hydrate(el);return el
 }
@@ -895,8 +914,9 @@ function renderLivre(m){
   const whr=h('div','where',`${esc(s.title)}<small>${esc(s.bt)} · ${esc(mk)} · page ${pn(c.n)}</small>`);bar.append(whr);
   const prev=h('button','pn','←'),next=h('button','pn','→');prev.title='Page précédente';next.title='Page suivante';prev.disabled=S.i===0;next.disabled=S.i===SEQ.length-1;prev.onclick=()=>go(S.i-1);next.onclick=()=>go(S.i+1);
   const tb=h('span');const redraw=()=>{tb.innerHTML='';tb.append(toolbar(redraw));bookSheet&&bookSheet._draw()};redraw();
+  const rnb=h('button','','📖 Lire cette page maintenant');rnb.title='Reconnaître tout de suite le texte de cette page scannée';rnb.onclick=()=>readNow(rnb);
   const mkb=h('button','','🏷 Repère');mkb.title='Donner un nom à cette page dans la mosaïque';mkb.onclick=setMark;
-  bar.append(tb,mkb,zoomCtl('dz'),prev,next);m.append(bar);
+  bar.append(tb,rnb,mkb,zoomCtl('dz'),prev,next);m.append(bar);
   /* barre du bas, sur téléphone */
   const nav=$('#pnav');nav.innerHTML='';nav.hidden=false;
   const np=h('button','','‹'),nn=h('button','','›'),pg=h('button','pages',`☰ p. ${pn(c.n)}`);
