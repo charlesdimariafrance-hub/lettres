@@ -2,6 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Lettres</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#d9952a"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Literata:opsz,wght@7..72,500;7..72,700&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <style>
@@ -257,7 +258,16 @@ async function ghj(path,opt){const r=await gh(path,opt);if(!r.ok)throw{code:'htt
 async function fetchRaw(p){
   if(tok()){const r=await gh(`contents/${p}?ref=${BR}`,{headers:{Accept:'application/vnd.github.raw'}});if(r.ok)return r.arrayBuffer();if(r.status===404)throw{code:'absent'}}
   const r=await fetch(RAW+p,{cache:'no-store'});if(!r.ok)throw{code:'absent'};return r.arrayBuffer()}
-async function loadBin(p,fresh){let b=fresh?null:await cGet(p);if(!b){b=await (p.startsWith('d/')||p.startsWith('keys/')?fetchRaw(p):fetch(RAW+p).then(r=>{if(!r.ok)throw{code:'absent'};return r.arrayBuffer()}));if(!p.startsWith('d/'))cPut(p,b)}return dec(b)}
+async function loadBin(p,fresh){let b=fresh?null:await cGet(p);if(!b){try{b=await (p.startsWith('d/')||p.startsWith('keys/')?fetchRaw(p):fetch(RAW+p).then(r=>{if(!r.ok)throw{code:'absent'};return r.arrayBuffer()}))}catch(e){/* hors ligne : on prend la dernière copie gardée */if(e?.code!=='absent'&&(b=await cGet(p))){OFF=true}else throw e}if(!OFF||!p.startsWith('d/'))cPut(p,b)}return dec(b)}
+let OFF=false;
+/* Hors ligne : les cours (pas les livres) sont gardés sur l'appareil, en arrière-plan */
+const has=k=>idb('readonly',s=>s.getKey(k)).catch(()=>null);
+async function keepCourses(){if(!navigator.onLine)return;
+  for(const s of SECTIONS){if(isLivre(s))continue;
+    const want=['f/'+s.key+'.bin',...(s.lz?[]:s.pages.map(n=>pageSrc(pid(s.key,n),1)))];
+    for(const p of want){if(!navigator.onLine)return;if(await has(p))continue;try{const r=await fetch(RAW+p);if(r.ok)await cPut(p,await r.arrayBuffer())}catch(e){return}}}}
+addEventListener('online',()=>{OFF=false;if(DIRTY.size)flush();keepCourses()});
+addEventListener('offline',()=>status('Hors ligne'));
 /* plusieurs fichiers en un seul envoi (un « commit ») */
 let Q=Promise.resolve();
 function commitFiles(files,msg){const run=async()=>{
@@ -993,6 +1003,8 @@ async function enter(raw){
   SECTIONS=st.docs||[];MAT=st.mat||{};S.ann=st.ann||{};S.copies=st.copies||[];buildSeq();
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();render();
+  if(OFF||!navigator.onLine){status('Hors ligne');return}
+  setTimeout(keepCourses,4000);
   if(!tok())setTimeout(()=>askToken(),600)
 }
 addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&DIRTY.size){clearTimeout(flushT);flush()}});
@@ -1006,5 +1018,6 @@ addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&
       LS.set('lt_k',bu(raw));await enter(raw)}
     catch(x){if(x!==0&&!err.textContent)err.textContent='Erreur de chargement.';btn.disabled=false;btn.textContent='Entrer'}}
 })();
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body></html>
