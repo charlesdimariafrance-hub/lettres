@@ -460,11 +460,11 @@ async function ocrPage(o){const doc=await pdfDoc(o.s.key),pg=await doc.getPage(M
   await pg.render({canvasContext:cx,viewport:v}).promise;pg.cleanup();const wk=await bgWorker(),{data}=await wk.recognize(cv);const W=cv.width,H=cv.height;cv.width=cv.height=0;
   const words=(data.words||[]).filter(x=>x.confidence>30&&x.text.trim()).map(x=>[+(x.bbox.x0/W).toFixed(4),+(x.bbox.y0/H).toFixed(4),+(x.bbox.x1/W).toFixed(4),+(x.bbox.y1/H).toFixed(4),x.text]);
   await cPut('ocr:'+o.id,{text:(data.text||'').replace(/-\n(?=\p{Ll})/gu,''),words,ratio:H/W})}
-async function ocrLoop(){if(OCRBG.busy)return;OCRBG.busy=true;try{
+async function ocrLoop(){if(OCRBG.busy){OCRBG.again=true;return}OCRBG.busy=true;try{
   const q=[];for(const o of await ocrQueue())if(!(await cGet('ocr:'+o.id)))q.push(o);OCRBG.todo=q.length;OCRBG.done=0;ocrInfo();
   for(const o of q){while(!OCRBG.on||document.visibilityState==='hidden'||Date.now()-ACT<2500)await new Promise(r=>setTimeout(r,1000));
     try{await ocrPage(o)}catch(e){console.warn('ocr',e)}OCRBG.done++;ocrInfo();await new Promise(r=>setTimeout(r,800))}
-  }finally{OCRBG.busy=false;ocrInfo()}}
+  }finally{OCRBG.busy=false;ocrInfo();if(OCRBG.again){OCRBG.again=false;setTimeout(ocrLoop,1000)}}}
 function ocrInfo(){const e=document.querySelector('#side .ocrInfo');if(!e)return;const left=OCRBG.todo-OCRBG.done;
   e.innerHTML=OCRBG.todo?(left>0?`📖 Pages scannées lues : ${OCRBG.done} / ${OCRBG.todo} `:`📖 Pages scannées lues : ${OCRBG.todo} ✓ `):'';
   if(OCRBG.todo&&left>0){const b=h('button','',OCRBG.on?'⏸':'▶');b.title=OCRBG.on?'Mettre la lecture en pause':'Reprendre la lecture';b.onclick=()=>{OCRBG.on=!OCRBG.on;LS.set('lt_ocrbg',OCRBG.on);ocrInfo()};e.append(b)}}
@@ -548,7 +548,7 @@ function addPdf(){
         pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);await cPut(fp,e.buffer);if(offline)LS.set('lt_pend',[...PEND(),{path:fp,title}]);else batch.push({path:fp,bytes:e})}
         if(!offline)await push();
         SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'},lz:1});saveDocs();
-        OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`+(offline?' — il sera envoyé en ligne quand internet reviendra':''))
+        OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));ocrLoop();toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`+(offline?' — il sera envoyé en ligne quand internet reviendra':''))
       }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='big'?'PDF trop lourd (90 Mo maximum) : coupe-le en deux.':e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
     };
     r.append(c,ok);b.append(r)
@@ -612,9 +612,11 @@ function insertFront(s){
         s.pages=[...Array.from({length:k},(_,i)=>i+1),...s.pages.map(n=>n+k)];
         const mk={};for(const[n,v]of Object.entries(s.marks))mk[+n+k]=v;s.marks=mk;s.lz=1;
         const fp='f/'+s.key+'.bin',e=await enc(bytes);await cPut(fp,e.buffer);PDFS.delete(s.key);
+        /* le texte déjà lu ne correspond plus aux numéros de page : on le relit */
+        await idb('readwrite',st=>{st.delete('tx:'+s.key);st.delete(IDBKeyRange.bound('ocr:'+s.key+'-','ocr:'+s.key+'-\uffff'))}).catch(()=>{});
         for(const key of [...URLS.keys()])if(key.includes(s.key))URLS.delete(key);
         if(offline)LS.set('lt_pend',[...PEND().filter(x=>x.path!==fp),{path:fp,title:s.title}]);else await commitFiles([{path:fp,bytes:e}],'Pages ajoutées : '+s.title);
-        saveDocs();close();close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(s.key,1)));toast(`${k} page${k>1?'s':''} ajoutée${k>1?'s':''} au début`)
+        saveDocs();close();close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(s.key,1)));toast(`${k} page${k>1?'s':''} ajoutée${k>1?'s':''} au début`);ocrLoop()
       }catch(e){console.error(e);ok.disabled=c.disabled=false;ok.textContent='Insérer';b.querySelector('.prog').hidden=true;
         toast(e?.code==='range'?`Ce PDF n’a que ${e.n} pages.`:e?.code==='token'?'Clé GitHub nécessaire.':'L’insertion a échoué. Vérifie le fichier et ta connexion.')}};
     r.append(c,ok);b.append(r)
