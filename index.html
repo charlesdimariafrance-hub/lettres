@@ -554,7 +554,18 @@ function addPdf(){
     r.append(c,ok);b.append(r)
   })
 }
-const isLivre=s=>s.livre!==undefined?!!s.livre:s.pages.length>=100;
+const isLivre=s=>APP==='livres'||(s.livre!==undefined?!!s.livre:s.pages.length>=100);
+/* Les livres vont dans le site Livres, rangés par cours (matière) ; une seule fois, automatiquement */
+async function moveBooks(){if(APP!=='lettres'||!tok()||!navigator.onLine)return;const bk=SECTIONS.filter(isLivre);if(!bk.length)return;
+  let L;try{L=JSON.parse(new TextDecoder().decode(await loadBin('d/livres.bin',true)))}catch(e){if(e?.code==='absent')L={};else return}
+  L.docs=L.docs||[];L.mat=L.mat||{};L.ann=L.ann||{};L.copies=L.copies||[];
+  const keys=new Set(bk.map(x=>x.key)),own=id=>[...keys].some(k=>String(id||'').startsWith(k+'-')),mine=c=>keys.has(c.dossier)||own(c.page);
+  for(const x of bk){if(!L.docs.some(d=>d.key===x.key))L.docs.push({...x,livre:true});if(MAT[x.book]&&!L.mat[x.book])L.mat[x.book]=MAT[x.book]}
+  for(const id in S.ann)if(own(id))L.ann[id]=S.ann[id];
+  L.copies.push(...S.copies.filter(c=>mine(c)&&!L.copies.some(o=>o.id&&o.id===c.id)));
+  try{await commitFiles([{path:'d/livres.bin',bytes:await enc(new TextEncoder().encode(JSON.stringify(L)))}],'Livres rangés dans le site Livres')}catch(e){return}
+  SECTIONS=SECTIONS.filter(x=>!keys.has(x.key));for(const id in S.ann)if(own(id))delete S.ann[id];S.copies=S.copies.filter(c=>!mine(c));
+  buildSeq();render();scheduleSave('d');toast(`${bk.length} livre${bk.length>1?'s':''} rangé${bk.length>1?'s':''} dans « 📚 Mes livres » : `+bk.map(x=>x.title).join(', '))}
 const shortT=t=>String(t).split(/\s+--\s+/)[0].trim()||t;
 function docMenu(s){
   modal(b=>{
@@ -1020,7 +1031,7 @@ async function enter(raw){
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();render();
   if(OFF||!navigator.onLine){status('Hors ligne');return}
   if(PEND().length||DIRTY.size)setTimeout(()=>sendPending(),1500);
-  setTimeout(keepCourses,4000);
+  setTimeout(keepCourses,4000);setTimeout(moveBooks,2500);
   if(!tok())setTimeout(()=>askToken(),600)
 }
 addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&DIRTY.size){clearTimeout(flushT);flush()}});
