@@ -202,7 +202,8 @@ mark.sw.now{background:rgba(46,158,91,.7);outline:2px solid #2e9e5b}.ocrLayer ma
 </form></div>
 <header hidden id="hdr">
   <button id="menuBtn" aria-label="Ouvrir la mosaïque">☰ Documents</button>
-  <h1><small>Lettres classiques · mon pense-bête</small>Lettres</h1>
+  <h1><small id="hsub">Lettres classiques · mon pense-bête</small><span id="htit">Lettres</span></h1>
+  <a id="otherApp" class="pill" style="text-decoration:none;color:inherit;cursor:pointer"></a>
   <div class="tabs" id="tabs"></div>
   <span class="pill" id="status"></span>
 </header>
@@ -224,6 +225,9 @@ const pn=n=>Number.isInteger(n)?String(n):Math.floor(n)+' bis';
 const S={i:0,view:'livre',tool:'read',color:'#ffd400',teacher:true,asStudent:false,ann:{},copies:[],guides:{},gann:{},K:null,T:null,meta:null};
 const COLORS=['#ffd400','#7ee07a','#7cc4ff','#ff8fb1','#d8432f'];
 const $=s=>document.querySelector(s);
+/* Deux sites dans un : /lettres/ (les cours) et /lettres/livres/ (la bibliothèque) */
+const APP=/\/livres\/?$/.test(location.pathname)?'livres':'lettres';
+const STATE=APP==='livres'?'d/livres.bin':'d/state.bin',LK=k=>APP==='livres'?k+'_livres':k;
 const h=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const edit=()=>true;
@@ -263,7 +267,7 @@ let OFF=false;
 /* Hors ligne : les cours (pas les livres) sont gardés sur l'appareil, en arrière-plan */
 const has=k=>idb('readonly',s=>s.getKey(k)).catch(()=>null);
 async function keepCourses(){if(!navigator.onLine)return;
-  for(const s of SECTIONS){if(isLivre(s))continue;
+  for(const s of SECTIONS){if(APP==='lettres'&&isLivre(s))continue;
     const want=['f/'+s.key+'.bin',...(s.lz?[]:s.pages.map(n=>pageSrc(pid(s.key,n),1)))];
     for(const p of want){if(!navigator.onLine)return;if(await has(p))continue;try{const r=await fetch(RAW+p);if(r.ok)await cPut(p,await r.arrayBuffer())}catch(e){return}}}}
 /* PDF ajoutés hors ligne : envoyés en ligne dès que internet revient */
@@ -349,10 +353,10 @@ const bpath=id=>'b/'+id+'.bin';
 const DIRTY=new Set();let flushT=null;
 function stateBytes(){return new TextEncoder().encode(JSON.stringify({docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies}))}
 function scheduleSave(which){DIRTY.add('d');status('Enregistrement…');clearTimeout(flushT);flushT=setTimeout(flush,1500)}
-async function flush(){if(!DIRTY.size)return;LS.set('lt_last',{docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies});LS.set('lt_dirty',1);
+async function flush(){if(!DIRTY.size)return;LS.set(LK('lt_last'),{docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies});LS.set(LK('lt_dirty'),1);
   if(!navigator.onLine||PEND().length){status('Gardé sur l’appareil (hors ligne)');if(navigator.onLine)sendPending();return}
   DIRTY.clear();
-  try{await commitFiles([{path:'d/state.bin',bytes:await enc(stateBytes())}],'Notes');LS.del('lt_dirty');status('Enregistré ✓')}
+  try{await commitFiles([{path:STATE,bytes:await enc(stateBytes())}],'Notes');LS.del(LK('lt_dirty'));status('Enregistré ✓')}
   catch(e){DIRTY.add('d');status('Non enregistré');if(e?.code==='token')askToken(()=>flush());else toast('L’enregistrement en ligne a échoué. Vérifie ta connexion : je réessaierai à la prochaine modification.')}}
 const rid=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function uploadBlob(bytes){if(!tok())throw{code:'token'};const id=rid(),p=bpath(id),e=await enc(bytes);await commitFiles([{path:p,bytes:e}],'Ajout de fichier');cPut(p,e.buffer);return id}
@@ -580,7 +584,7 @@ function renderTabs(){
   const c=h('button','','Réglages');c.onclick=settings;t.append(c)
 }
 function setView(v){S.view=v;S.tool='read';render()}
-function go(i){if(i<0||i>=SEQ.length)return;if(S.view==='livre'&&LIVE&&LIVE.has(i)&&SEQ[i].s===LIVE.s&&$('#main .pstack')){LIVE.to(i);return}S.i=i;render();try{history.replaceState(null,'','#'+cur().id)}catch(e){}$('#main').scrollTop=0;$('#main').scrollLeft=0}
+function go(i){if(i<0||i>=SEQ.length)return;if(S.view==='livre'&&LIVE&&LIVE.has(i)&&SEQ[i].s===LIVE.s&&$('#main .pstack')){LIVE.to(i);return}S.i=i;render();try{history.replaceState(null,'',location.pathname+'#'+cur().id)}catch(e){}$('#main').scrollTop=0;$('#main').scrollLeft=0}
 
 /* ---------- Barre d'outils ---------- */
 function toolbar(onChange,o={}){
@@ -887,7 +891,7 @@ function pageStack(stg,s,ui){
   const setCur=(i)=>{if(i===S.i)return;S.i=i;const c=cur(),w=W.get(i);bookSheet=w&&(w._sh||mk(w));
     ui.whr.innerHTML=`${esc(s.title)}<small>${esc(s.bt)} · ${esc(markFor(s,c.n))} · page ${pn(c.n)}</small>`;ui.pg.textContent=`☰ p. ${pn(c.n)}`;
     ui.prev.disabled=ui.np.disabled=S.i===0;ui.next.disabled=ui.nn.disabled=S.i===SEQ.length-1;
-    try{history.replaceState(null,'','#'+c.id)}catch(e){}sideCur();renderRemarks();drawPins()};
+    try{history.replaceState(null,'',location.pathname+'#'+c.id)}catch(e){}sideCur();renderRemarks();drawPins()};
   let rq=0;const onScroll=()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;if(LIVE!==api)return;const y=m.getBoundingClientRect().top+m.clientHeight*.35;
     for(const w of W.values()){const r=w.getBoundingClientRect();if(r.top<=y&&r.bottom>y){setCur(+w.dataset.i);break}}})};
   m.addEventListener('scroll',onScroll,{passive:true});
@@ -1009,8 +1013,8 @@ $('#menuBtn').onclick=()=>menu(!$('#side').classList.contains('open'));
 /* ---------- Entrée : mon mot de passe ---------- */
 async function enter(raw){
   S.K=await aes(raw);
-  let st;try{st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)))}catch(e){if(e?.code==='absent')st={};else throw e}
-  {const l=LS.get('lt_last');if(LS.get('lt_dirty')&&l){st=l;DIRTY.add('d')}}
+  let st;try{st=JSON.parse(new TextDecoder().decode(await loadBin(STATE,true)))}catch(e){if(e?.code==='absent')st={};else throw e}
+  {const l=LS.get(LK('lt_last'));if(LS.get(LK('lt_dirty'))&&l){st=l;DIRTY.add('d')}}
   SECTIONS=st.docs||[];MAT=st.mat||{};S.ann=st.ann||{};S.copies=st.copies||[];buildSeq();
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();render();
@@ -1030,6 +1034,7 @@ addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&
       LS.set('lt_k',bu(raw));await enter(raw)}
     catch(x){if(x!==0&&!err.textContent)err.textContent='Erreur de chargement.';btn.disabled=false;btn.textContent='Entrer'}}
 })();
+{const o=$('#otherApp');if(APP==='livres'){document.title='Livres';$('#htit').textContent='Livres';$('#hsub').textContent='Lettres classiques · ma bibliothèque';o.textContent='📒 Les cours';o.href='./'}else{o.textContent='📚 Mes livres';o.href='livres/'}}
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body></html>
