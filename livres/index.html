@@ -581,7 +581,43 @@ function docMenu(s){
     ok.onclick=()=>{const code=readMat(b);if(!code)return;const old=s.book;s.title=b.querySelector('#pt').value.trim()||s.title;s.livre=b.querySelector('#lv').checked;
       const mf=b.querySelector('#mf').value.trim();if(mf&&code===old)MAT[old].name=mf;s.book=code;
       if(!SECTIONS.some(x=>x.book===old))delete MAT[old];saveDocs();close();render()};
-    r.append(d,c,ok);b.append(r)
+    const ins=h('button','','📄 Insérer des pages au début');ins.onclick=()=>insertFront(s);
+    r.append(d,c,ok);b.append(ins,r)
+  })
+}
+/* Insérer des pages d'un autre PDF (le livre complet) avant la première page ; notes et surlignages suivent */
+function insertFront(s){
+  modal(b=>{
+    b.innerHTML=`<h3>Insérer des pages au début</h3><p class="hint">Choisis le PDF complet sur ton ordinateur, puis la ou les pages à mettre avant « ${esc(s.title)} ».</p>
+      <label>PDF complet<input id="if" type="file" accept="application/pdf,.pdf"></label>
+      <label>Page(s) à insérer<input id="ip" placeholder="Ex. : 12   ou   10-12"></label><div class="prog" hidden><i></i></div>`;
+    const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Insérer');c.onclick=close;
+    ok.onclick=async()=>{const f=b.querySelector('#if').files[0];if(!f)return toast('Choisis le PDF.');
+      const m=b.querySelector('#ip').value.trim().match(/^(\d+)\s*(?:[-–à]\s*(\d+))?$/);if(!m)return toast('Tape un numéro de page, ou deux numéros : 10-12.');
+      const a=+m[1],z=+(m[2]||m[1]);if(z<a)return toast('La première page doit être avant la dernière.');
+      const offline=!navigator.onLine;if(!offline&&!tok())return askToken();
+      ok.disabled=c.disabled=true;ok.textContent='Insertion…';b.querySelector('.prog').hidden=false;
+      try{await addScript('lib/pdf-lib.min.js');const{PDFDocument}=window.PDFLib;
+        const src=await PDFDocument.load(await f.arrayBuffer(),{ignoreEncryption:true});if(z>src.getPageCount())throw{code:'range',n:src.getPageCount()};
+        const old=await PDFDocument.load(new Uint8Array(await loadBin('f/'+s.key+'.bin')),{ignoreEncryption:true});
+        const out=await PDFDocument.create();const k=z-a+1;
+        (await out.copyPages(src,Array.from({length:k},(_,i)=>a-1+i))).forEach(p=>out.addPage(p));
+        (await out.copyPages(old,old.getPageIndices())).forEach(p=>out.addPage(p));
+        const bytes=await out.save();
+        /* les numéros de page de ce livre avancent de k partout (notes, devoirs, liens, repères) */
+        const re=new RegExp('\\b'+s.key.replace(/[^\w]/g,'\\$&')+'-(\\d{3})(b?)\\b','g');
+        const fixB=o=>JSON.parse(JSON.stringify(o).replace(re,(_,n,bb)=>s.key+'-'+String(+n+k).padStart(3,'0')+bb));
+        S.ann=fixB(S.ann);S.copies=fixB(S.copies);if(S.gann)S.gann=fixB(S.gann);if(S.guides)S.guides=fixB(S.guides);
+        SECTIONS.forEach(x=>{if(x!==s)Object.assign(x,fixB({...x}))});
+        s.pages=[...Array.from({length:k},(_,i)=>i+1),...s.pages.map(n=>n+k)];
+        const mk={};for(const[n,v]of Object.entries(s.marks))mk[+n+k]=v;s.marks=mk;s.lz=1;
+        const fp='f/'+s.key+'.bin',e=await enc(bytes);await cPut(fp,e.buffer);PDFS.delete(s.key);
+        for(const key of [...URLS.keys()])if(key.includes(s.key))URLS.delete(key);
+        if(offline)LS.set('lt_pend',[...PEND().filter(x=>x.path!==fp),{path:fp,title:s.title}]);else await commitFiles([{path:fp,bytes:e}],'Pages ajoutées : '+s.title);
+        saveDocs();close();close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(s.key,1)));toast(`${k} page${k>1?'s':''} ajoutée${k>1?'s':''} au début`)
+      }catch(e){console.error(e);ok.disabled=c.disabled=false;ok.textContent='Insérer';b.querySelector('.prog').hidden=true;
+        toast(e?.code==='range'?`Ce PDF n’a que ${e.n} pages.`:e?.code==='token'?'Clé GitHub nécessaire.':'L’insertion a échoué. Vérifie le fichier et ta connexion.')}};
+    r.append(c,ok);b.append(r)
   })
 }
 function setMark(){const c=cur();if(!c.id)return;const v=prompt('Repère pour cette page (vide pour l’enlever)',c.s.marks[c.n]||'');if(v===null)return;if(v.trim())c.s.marks[c.n]=v.trim();else delete c.s.marks[c.n];saveDocs();render()}
