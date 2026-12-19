@@ -266,7 +266,15 @@ async function keepCourses(){if(!navigator.onLine)return;
   for(const s of SECTIONS){if(isLivre(s))continue;
     const want=['f/'+s.key+'.bin',...(s.lz?[]:s.pages.map(n=>pageSrc(pid(s.key,n),1)))];
     for(const p of want){if(!navigator.onLine)return;if(await has(p))continue;try{const r=await fetch(RAW+p);if(r.ok)await cPut(p,await r.arrayBuffer())}catch(e){return}}}}
-addEventListener('online',()=>{OFF=false;if(DIRTY.size)flush();keepCourses()});
+/* PDF ajoutés hors ligne : envoyés en ligne dès que internet revient */
+const PEND=()=>LS.get('lt_pend')||[];let _sending=null;
+function sendPending(){return _sending||(_sending=(async()=>{try{
+  while(PEND().length&&navigator.onLine){if(!tok())return askToken(()=>sendPending());const it=PEND()[0];const b=await cGet(it.path);
+    if(b){status('Envoi du PDF « '+it.title+' »…');await commitFiles([{path:it.path,bytes:new Uint8Array(b)}],'PDF : '+it.title)}
+    LS.set('lt_pend',PEND().slice(1))}
+  if(!PEND().length&&DIRTY.size){status('Enregistrement…');flush()}
+ }catch(e){status('Hors ligne');if(e?.code==='token')askToken(()=>sendPending())}finally{_sending=null}})())}
+addEventListener('online',()=>{OFF=false;sendPending().then(()=>{if(DIRTY.size)flush()});keepCourses()});
 addEventListener('offline',()=>status('Hors ligne'));
 /* plusieurs fichiers en un seul envoi (un « commit ») */
 let Q=Promise.resolve();
@@ -341,8 +349,10 @@ const bpath=id=>'b/'+id+'.bin';
 const DIRTY=new Set();let flushT=null;
 function stateBytes(){return new TextEncoder().encode(JSON.stringify({docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies}))}
 function scheduleSave(which){DIRTY.add('d');status('Enregistrement…');clearTimeout(flushT);flushT=setTimeout(flush,1500)}
-async function flush(){if(!DIRTY.size)return;DIRTY.clear();LS.set('lt_last',{docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies});
-  try{await commitFiles([{path:'d/state.bin',bytes:await enc(stateBytes())}],'Notes');status('Enregistré ✓')}
+async function flush(){if(!DIRTY.size)return;LS.set('lt_last',{docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies});LS.set('lt_dirty',1);
+  if(!navigator.onLine||PEND().length){status('Gardé sur l’appareil (hors ligne)');if(navigator.onLine)sendPending();return}
+  DIRTY.clear();
+  try{await commitFiles([{path:'d/state.bin',bytes:await enc(stateBytes())}],'Notes');LS.del('lt_dirty');status('Enregistré ✓')}
   catch(e){DIRTY.add('d');status('Non enregistré');if(e?.code==='token')askToken(()=>flush());else toast('L’enregistrement en ligne a échoué. Vérifie ta connexion : je réessaierai à la prochaine modification.')}}
 const rid=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function uploadBlob(bytes){if(!tok())throw{code:'token'};const id=rid(),p=bpath(id),e=await enc(bytes);await commitFiles([{path:p,bytes:e}],'Ajout de fichier');cPut(p,e.buffer);return id}
@@ -526,15 +536,15 @@ function addPdf(){
       const f=b.querySelector('#pf').files[0];if(!f)return toast('Choisis un fichier PDF.');
       const code=readMat(b);if(!code)return;const title=b.querySelector('#pt').value.trim()||f.name.replace(/\.pdf$/i,'');
       ok.disabled=c.disabled=true;const pr=b.querySelector('.prog');pr.hidden=false;
-      const key='u'+Date.now().toString(36);if(!tok())return askToken();let batch=[],sent=[];
+      const key='u'+Date.now().toString(36);const offline=!navigator.onLine;if(!offline&&!tok())return askToken();let batch=[],sent=[];
       const push=async()=>{if(!batch.length)return;ok.textContent='Envoi en ligne…';await commitFiles(batch,'PDF : '+title);sent.push(...batch.map(f=>f.path));batch=[]};
       try{
         if(f.size>90*1048576)throw{code:'big'};const fbytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(fbytes.slice(0))}).promise;const n=doc.numPages;
         ok.textContent='Envoi en ligne…';
-        pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);cPut(fp,e.buffer);batch.push({path:fp,bytes:e})}
-        await push();
+        pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);await cPut(fp,e.buffer);if(offline)LS.set('lt_pend',[...PEND(),{path:fp,title}]);else batch.push({path:fp,bytes:e})}
+        if(!offline)await push();
         SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'},lz:1});saveDocs();
-        OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`)
+        OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`+(offline?' — il sera envoyé en ligne quand internet reviendra':''))
       }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='big'?'PDF trop lourd (90 Mo maximum) : coupe-le en deux.':e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
     };
     r.append(c,ok);b.append(r)
@@ -1000,10 +1010,12 @@ $('#menuBtn').onclick=()=>menu(!$('#side').classList.contains('open'));
 async function enter(raw){
   S.K=await aes(raw);
   let st;try{st=JSON.parse(new TextDecoder().decode(await loadBin('d/state.bin',true)))}catch(e){if(e?.code==='absent')st={};else throw e}
+  {const l=LS.get('lt_last');if(LS.get('lt_dirty')&&l){st=l;DIRTY.add('d')}}
   SECTIONS=st.docs||[];MAT=st.mat||{};S.ann=st.ann||{};S.copies=st.copies||[];buildSeq();
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();render();
   if(OFF||!navigator.onLine){status('Hors ligne');return}
+  if(PEND().length||DIRTY.size)setTimeout(()=>sendPending(),1500);
   setTimeout(keepCourses,4000);
   if(!tok())setTimeout(()=>askToken(),600)
 }
