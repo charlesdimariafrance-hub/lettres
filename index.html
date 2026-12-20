@@ -277,7 +277,7 @@ function sendPending(){return _sending||(_sending=(async()=>{try{
     if(b){status('Envoi du PDF « '+it.title+' »…');await commitFiles([{path:it.path,bytes:new Uint8Array(b)}],'PDF : '+it.title)}
     LS.set('lt_pend',PEND().slice(1))}
   if(!PEND().length&&DIRTY.size){status('Enregistrement…');flush()}
- }catch(e){status('Hors ligne');if(e?.code==='token')askToken(()=>sendPending())}finally{_sending=null}})())}
+ }catch(e){status('Hors ligne');if(e?.code==='token')askToken(()=>sendPending());else setTimeout(()=>sendPending(),60000)}finally{_sending=null}})())}
 addEventListener('online',()=>{OFF=false;sendPending().then(()=>{if(DIRTY.size)flush()});keepCourses()});
 addEventListener('offline',()=>status('Hors ligne'));
 /* plusieurs fichiers en un seul envoi (un « commit ») */
@@ -357,7 +357,7 @@ async function flush(){if(!DIRTY.size)return;LS.set(LK('lt_last'),{docs:SECTIONS
   if(!navigator.onLine||PEND().length){status('Gardé sur l’appareil (hors ligne)');if(navigator.onLine)sendPending();return}
   DIRTY.clear();
   try{await commitFiles([{path:STATE,bytes:await enc(stateBytes())}],'Notes');LS.del(LK('lt_dirty'));status('Enregistré ✓')}
-  catch(e){DIRTY.add('d');status('Non enregistré');if(e?.code==='token')askToken(()=>flush());else toast('L’enregistrement en ligne a échoué. Vérifie ta connexion : je réessaierai à la prochaine modification.')}}
+  catch(e){DIRTY.add('d');if(e?.code==='token'){status('Non enregistré');askToken(()=>flush())}else{status('Gardé sur l’appareil (pas de connexion)');setTimeout(()=>{if(DIRTY.size)flush()},60000)}}}
 const rid=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function uploadBlob(bytes){if(!tok())throw{code:'token'};const id=rid(),p=bpath(id),e=await enc(bytes);await commitFiles([{path:p,bytes:e}],'Ajout de fichier');cPut(p,e.buffer);return id}
 function askToken(then){modal(b=>{b.innerHTML=`<h3>Clé GitHub</h3><p class="hint">Pour enregistrer en ligne, le site a besoin d’une clé GitHub : un « fine-grained token » pour le seul dépôt <b>${esc(REPO.split('/')[1])}</b>, avec la permission <b>Contents : Read and write</b>. Elle reste seulement dans ce navigateur.</p><p class="hint"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Créer la clé sur GitHub ↗</a></p><label>Clé<input id="tk" placeholder="github_pat_…" type="password"></label>`;const r=h('div','row'),c=h('button','','Plus tard'),s=h('button','on','Enregistrer la clé');c.onclick=close;s.onclick=()=>{const v=$('#tk').value.trim();if(!v)return;LS.set('lt_tok',v);close();then&&then()};r.append(c,s);b.append(r)})}
@@ -529,27 +529,37 @@ function readMat(b){const v=b.querySelector('#dm').value;if(v!=='__new')return v
 const MATNEW=`<div id="nm" class="box" style="padding:0;margin:0;gap:8px;background:none"><label>Code ou nom court de la matière<input id="mc" placeholder="Ex. : 16D112, Latin 2, Grec…"></label><label>Nom complet (facultatif)<input id="mn" placeholder="Ex. : Langue française diachronie"></label></div>`;
 function addPdf(){
   modal(b=>{
-    b.innerHTML=`<h3>Ajouter un PDF</h3><label>Matière<select id="dm">${matSelect(cur().s.book)}</select></label>${MATNEW}
-      <label>Fichier PDF<input id="pf" type="file" accept="application/pdf,.pdf"></label>
-      <label>Titre du document<input id="pt" placeholder="Ex. : Fascicule 2 · Système nominal"></label>
-      <p class="hint">Le site découpe le PDF en pages et le range dans la matière. Il garde le vrai PDF : les pages restent aussi nettes que dans ton lecteur PDF.</p><div class="prog" hidden><i></i></div>`;
+    b.innerHTML=`<h3>Ajouter des PDF</h3><label>Matière<select id="dm">${matSelect(cur().s.book)}</select></label>${MATNEW}
+      <label>Fichier(s) PDF — tu peux en choisir plusieurs d’un coup<input id="pf" type="file" multiple accept="application/pdf,.pdf"></label>
+      <label id="ptl">Titre du document<input id="pt" placeholder="Ex. : Fascicule 2 · Système nominal"></label>
+      <p class="hint">Plusieurs fichiers : chacun prend le nom du fichier comme titre (tu pourras le changer avec « … »). Sans internet, ils sont gardés sur l’ordinateur et envoyés en ligne quand internet revient.</p><div class="prog" hidden><i></i></div><p class="hint" id="pcount"></p>`;
     matFields(b);
-    b.querySelector('#pf').onchange=e=>{const f=e.target.files[0];if(f&&!b.querySelector('#pt').value)b.querySelector('#pt').value=f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ')};
+    const nm=f=>f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ');
+    b.querySelector('#pf').onchange=e=>{const fs=e.target.files;b.querySelector('#ptl').hidden=fs.length>1;if(fs.length===1&&!b.querySelector('#pt').value)b.querySelector('#pt').value=nm(fs[0])};
     const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Importer');c.onclick=close;
     ok.onclick=async()=>{
-      const f=b.querySelector('#pf').files[0];if(!f)return toast('Choisis un fichier PDF.');
-      const code=readMat(b);if(!code)return;const title=b.querySelector('#pt').value.trim()||f.name.replace(/\.pdf$/i,'');
-      ok.disabled=c.disabled=true;const pr=b.querySelector('.prog');pr.hidden=false;
-      const key='u'+Date.now().toString(36);const offline=!navigator.onLine;if(!offline&&!tok())return askToken();let batch=[],sent=[];
-      const push=async()=>{if(!batch.length)return;ok.textContent='Envoi en ligne…';await commitFiles(batch,'PDF : '+title);sent.push(...batch.map(f=>f.path));batch=[]};
-      try{
-        if(f.size>90*1048576)throw{code:'big'};const fbytes=await f.arrayBuffer();const lib=await loadPdfJs();const doc=await lib.getDocument({data:new Uint8Array(fbytes.slice(0))}).promise;const n=doc.numPages;
-        ok.textContent='Envoi en ligne…';
-        pr.firstChild.style.width='100%';{const fp='f/'+key+'.bin',e=await enc(fbytes);await cPut(fp,e.buffer);if(offline)LS.set('lt_pend',[...PEND(),{path:fp,title}]);else batch.push({path:fp,bytes:e})}
-        if(!offline)await push();
-        SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'},lz:1});saveDocs();
-        OPEN.add('m:'+code);OPEN.add(key);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(key,1)));ocrLoop();toast(`« ${title} » ajouté : ${n} page${n>1?'s':''}`+(offline?' — il sera envoyé en ligne quand internet reviendra':''))
-      }catch(e){console.error(e);if(sent.length)commitFiles(sent.map(path=>({path,del:1})),'Import annulé').catch(()=>{});ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;if(e?.code==='token')askToken();else toast(e?.code==='big'?'PDF trop lourd (90 Mo maximum) : coupe-le en deux.':e?.code==='http'?'L’envoi en ligne a échoué. Vérifie ta connexion et réessaie.':'Ce PDF n’a pas pu être lu (protégé ou abîmé ?).')}
+      const files=[...b.querySelector('#pf').files];if(!files.length)return toast('Choisis un ou plusieurs fichiers PDF.');
+      const code=readMat(b);if(!code)return;
+      let offline=!navigator.onLine;if(!offline&&!tok())return askToken();
+      ok.disabled=c.disabled=true;const pr=b.querySelector('.prog'),pc=b.querySelector('#pcount');pr.hidden=false;
+      const lib=await loadPdfJs().catch(()=>null);if(!lib){ok.disabled=c.disabled=false;return toast('Le lecteur de PDF n’a pas pu se charger.')}
+      const done=[],bad=[];let firstKey=null;
+      for(let k=0;k<files.length;k++){const f=files[k];
+        const title=files.length===1?(b.querySelector('#pt').value.trim()||nm(f)):nm(f);
+        pc.textContent=`${k+1} / ${files.length} · ${title}`;pr.firstChild.style.width=Math.round(k/files.length*100)+'%';ok.textContent=offline?'Rangement…':'Envoi en ligne…';
+        try{
+          if(f.size>90*1048576)throw{code:'big'};const fbytes=await f.arrayBuffer();
+          const doc=await lib.getDocument({data:new Uint8Array(fbytes.slice(0))}).promise;const n=doc.numPages;doc.destroy&&doc.destroy();
+          const key='u'+Date.now().toString(36)+k,fp='f/'+key+'.bin',e=await enc(fbytes);await cPut(fp,e.buffer);
+          if(!offline){try{await commitFiles([{path:fp,bytes:e}],'PDF : '+title)}catch(x){if(x?.code==='token'){askToken();throw x}offline=true}}
+          /* pas de vraie connexion (avion, wifi sans internet…) : envoyé plus tard */
+          if(offline)LS.set('lt_pend',[...PEND(),{path:fp,title}]);
+          SECTIONS.push({key,book:code,bt:MAT[code].name,title,pages:Array.from({length:n},(_,i)=>i+1),marks:{1:'Début'},lz:1});done.push(title);if(!firstKey)firstKey=key;saveDocs();
+        }catch(x){console.error(x);if(x?.code==='token')break;bad.push(title+(x?.code==='big'?' (plus de 90 Mo)':''))}}
+      pr.firstChild.style.width='100%';
+      if(!done.length){ok.disabled=c.disabled=false;ok.textContent='Importer';pr.hidden=true;pc.textContent='';return toast(bad.length?'Pas pu lire : '+bad.join(', '):'Rien n’a été ajouté.')}
+      OPEN.add('m:'+code);OPEN.add(firstKey);close();S.view='livre';go(SEQ.findIndex(x=>x.id===pid(firstKey,1)));ocrLoop();
+      toast(`${done.length} PDF ajouté${done.length>1?'s':''}`+(offline?' — gardé'+(done.length>1?'s':'')+' sur l’ordinateur, envoi en ligne quand internet reviendra':'')+(bad.length?` · pas pu lire : ${bad.join(', ')}`:''))
     };
     r.append(c,ok);b.append(r)
   })
@@ -557,13 +567,13 @@ function addPdf(){
 const isLivre=s=>APP==='livres'||(s.livre!==undefined?!!s.livre:s.pages.length>=100);
 /* Les livres vont dans le site Livres, rangés par cours (matière) ; une seule fois, automatiquement */
 async function moveBooks(){if(APP!=='lettres'||!tok()||!navigator.onLine)return;const bk=SECTIONS.filter(isLivre);if(!bk.length)return;
-  let L;try{L=JSON.parse(new TextDecoder().decode(await loadBin('d/livres.bin',true)))}catch(e){if(e?.code==='absent')L={};else return}
+  let L;try{L=JSON.parse(new TextDecoder().decode(await loadBin('d/livres.bin',true)))}catch(e){if(e?.code==='absent')L={};else{console.error(e);return}}
   L.docs=L.docs||[];L.mat=L.mat||{};L.ann=L.ann||{};L.copies=L.copies||[];
   const keys=new Set(bk.map(x=>x.key)),own=id=>[...keys].some(k=>String(id||'').startsWith(k+'-')),mine=c=>keys.has(c.dossier)||own(c.page);
   for(const x of bk){if(!L.docs.some(d=>d.key===x.key))L.docs.push({...x,livre:true});if(MAT[x.book]&&!L.mat[x.book])L.mat[x.book]=MAT[x.book]}
   for(const id in S.ann)if(own(id))L.ann[id]=S.ann[id];
   L.copies.push(...S.copies.filter(c=>mine(c)&&!L.copies.some(o=>o.id&&o.id===c.id)));
-  try{await commitFiles([{path:'d/livres.bin',bytes:await enc(new TextEncoder().encode(JSON.stringify(L)))}],'Livres rangés dans le site Livres')}catch(e){return}
+  try{await commitFiles([{path:'d/livres.bin',bytes:await enc(new TextEncoder().encode(JSON.stringify(L)))}],'Livres rangés dans le site Livres')}catch(e){console.error(e);toast('Les livres n’ont pas pu être rangés dans « Mes livres » : je réessaierai à la prochaine ouverture.');return}
   SECTIONS=SECTIONS.filter(x=>!keys.has(x.key));for(const id in S.ann)if(own(id))delete S.ann[id];S.copies=S.copies.filter(c=>!mine(c));
   buildSeq();render();scheduleSave('d');toast(`${bk.length} livre${bk.length>1?'s':''} rangé${bk.length>1?'s':''} dans « 📚 Mes livres » : `+bk.map(x=>x.title).join(', '))}
 const shortT=t=>String(t).split(/\s+--\s+/)[0].trim()||t;
@@ -1087,7 +1097,7 @@ async function enter(raw){
   SECTIONS=st.docs||[];MAT=st.mat||{};S.ann=st.ann||{};S.copies=st.copies||[];buildSeq();
   const k=location.hash.replace(/^#(prof-?)?/,''),i=SEQ.findIndex(x=>x.id===k);if(i>=0)S.i=i;
   $('#gate').hidden=true;$('#hdr').hidden=false;$('#shell').hidden=false;applyZoom();render();
-  if(OFF||!navigator.onLine){status('Hors ligne');return}
+  if(OFF||!navigator.onLine){status('Hors ligne');if(navigator.onLine)setTimeout(()=>{OFF=false;sendPending();moveBooks();keepCourses()},60000);return}
   if(PEND().length||DIRTY.size)setTimeout(()=>sendPending(),1500);
   setTimeout(keepCourses,4000);setTimeout(moveBooks,2500);
   if(!tok())setTimeout(()=>askToken(),600)
