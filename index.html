@@ -555,7 +555,7 @@ function matMenu(code){const m=MAT[code];modal(b=>{
   const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');c.onclick=close;
   ok.onclick=()=>{const nc=b.querySelector('#mc2').value.trim(),nn=b.querySelector('#mn2').value.trim(),col=b.querySelector('#mk2').value;if(!nc)return toast('L’étiquette ne peut pas être vide.');
     if(nc!==code&&MAT[nc])return toast('Une autre matière a déjà cette étiquette.');
-    const nm={...m,name:nn||nc,color:col};if(nc!==code){delete MAT[code];SECTIONS.forEach(x=>{if(x.book===code)x.book=nc});if(OPEN.has('m:'+code))OPEN.add('m:'+nc)}MAT[nc]=nm;
+    const nm={...m,name:nn||nc,color:col};if(nc!==code){SECTIONS.forEach(x=>{if(x.book===code)x.book=nc});if(OPEN.has('m:'+code))OPEN.add('m:'+nc)}MAT=Object.fromEntries(Object.entries(MAT).map(([k,v])=>k===code?[nc,nm]:[k,v]));
     close();saveDocs();renderSide(true);render();toast('Matière mise à jour ✓')};
   r.append(c,ok);b.append(r)})}
 function moveDoc(d,target,after,code){const id=cur().id;SECTIONS.splice(SECTIONS.indexOf(d),1);
