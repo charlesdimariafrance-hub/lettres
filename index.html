@@ -524,6 +524,7 @@ function renderSide(force){
     const md=h('details','mat');md.open=cur().s.book===code||OPEN.has('m:'+code);
     const ctag=code.split(/\s+/)[0],cname=(m.name&&m.name!==code?m.name:code.split(/\s+/).slice(1).join(' '))||'';
     md.append(h('summary','',`<span class="tag" title="${esc(code)}" style="background:${m.color}">${esc(ctag)}</span><span class="mn">${esc(cname)}</span><em>${docs.length} doc.</em>`));
+    {const ed=h('button','dm','✎');ed.title='Changer le nom, l’étiquette ou la couleur de la matière';ed.onclick=e=>{e.preventDefault();e.stopPropagation();matMenu(code)};md.firstChild.append(ed)}
     md.ontoggle=()=>{md.open?OPEN.add('m:'+code):OPEN.delete('m:'+code)};
     const wrap=h('div','docs');
     for(const s of docs){
@@ -548,6 +549,15 @@ function renderSide(force){
   a.scrollTop=st
 }
 let DOCDRAG=null;
+function matMenu(code){const m=MAT[code];modal(b=>{
+  b.innerHTML=`<h3>Matière</h3><label>Étiquette (code court)<input id="mc2" value="${esc(code)}"></label><label>Nom complet<input id="mn2" value="${esc(m.name&&m.name!==code?m.name:'')}"></label>
+    <label>Couleur<input id="mk2" type="color" value="${esc(m.color||'#1f68a8')}"></label>`;
+  const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Enregistrer');c.onclick=close;
+  ok.onclick=()=>{const nc=b.querySelector('#mc2').value.trim(),nn=b.querySelector('#mn2').value.trim(),col=b.querySelector('#mk2').value;if(!nc)return toast('L’étiquette ne peut pas être vide.');
+    if(nc!==code&&MAT[nc])return toast('Une autre matière a déjà cette étiquette.');
+    const nm={...m,name:nn||nc,color:col};if(nc!==code){delete MAT[code];SECTIONS.forEach(x=>{if(x.book===code)x.book=nc});if(OPEN.has('m:'+code))OPEN.add('m:'+nc)}MAT[nc]=nm;
+    close();saveDocs();renderSide(true);render();toast('Matière mise à jour ✓')};
+  r.append(c,ok);b.append(r)})}
 function moveDoc(d,target,after,code){const id=cur().id;SECTIONS.splice(SECTIONS.indexOf(d),1);
   if(target){const k=SECTIONS.indexOf(target);SECTIONS.splice(after?k+1:k,0,d)}else{let k=-1;SECTIONS.forEach((x,i)=>{if(x.book===code)k=i});SECTIONS.splice(k+1,0,d)}
   const moved=d.book!==code;d.book=code;DOCDRAG=null;saveDocs();const i=SEQ.findIndex(x=>x.id===id);if(i>=0)S.i=i;OPEN.add('m:'+code);renderSide(true);render();
