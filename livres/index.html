@@ -414,16 +414,25 @@ $('#scrim').onclick=()=>menu(false);
 /* ---------- Recherche : mot dans toutes les pages (texte des PDF, gardé dans ce navigateur) ---------- */
 const SRCH={q:'',hits:new Map(),done:false,run:0};
 const nrm=t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-function countIn(text,q){const t=nrm(text).replace(/\s+/g,' ');let k=0,i=0;while((i=t.indexOf(q,i))>=0){k++;i+=q.length}return k}
+/* Recherche : « mot* » commence par, « *mot » finit par, « *mot* » contient ; sans astérisque, comme avant */
+const L_='[\\p{L}\\p{N}]';
+function qRe(q){if(!q.includes('*'))return null;const core=q.split('*').map(x=>x.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join(L_+'*');
+  return new RegExp((q.startsWith('*')?'':'(?<!'+L_+')')+core+(q.endsWith('*')?'':'(?!'+L_+')'),'gu')}
+function countIn(text,q){const t=nrm(text).replace(/\s+/g,' ');const re=qRe(q);if(re){let k=0;for(const m of t.matchAll(re))if(m[0].replace(/\*/g,''))k++;return k}let k=0,i=0;while((i=t.indexOf(q,i))>=0){k++;i+=q.length}return k}
+function findAll(nt,q){const re=qRe(q),out=[];if(re){for(const m of nt.matchAll(re))if(m[0].length)out.push([m.index,m[0].length]);return out}let i=nt.indexOf(q);while(i>=0){out.push([i,q.length]);i=nt.indexOf(q,i+q.length)}return out}
+/* Où chercher : partout, cette matière, ce PDF (et éventuellement des pages) */
+SRCH.scope={k:'all',a:'',z:''};
+function inScope(s,n){const c=cur().s,sc=SRCH.scope;if(sc.k==='mat')return s.book===SRCH.sb;if(sc.k==='doc'){if(s.key!==SRCH.sk)return false;if(n==null)return true;const a=+sc.a||1,z=+sc.z||1e9;return n>=a&&n<z+1}return true}
 async function pageTexts(s){let T=await cGet('tx:'+s.key);if(Array.isArray(T)&&T.length)return T;T=[];
   const doc=await pdfDoc(s.key);for(let n=1;n<=doc.numPages;n++){try{const pg=await doc.getPage(n),tc=await pg.getTextContent();T[n]=tc.items.map(x=>x.str+(x.hasEOL?' ':'')).join(' ');pg.cleanup()}catch(e){T[n]=''}}
   cPut('tx:'+s.key,T);return T}
 async function doSearch(q){const run=++SRCH.run;q=nrm(q.trim()).replace(/\s+/g,' ');SRCH.q=q;HITPOS=-1;SRCH.hits=new Map();SRCH.done=false;SRCH.pages=0;SRCH.total=0;
   if(!q){renderSide();render();return}
   SRCH.info='Recherche…';renderSide();let i=0;
-  for(const s of SECTIONS){if(run!==SRCH.run)return;i++;SRCH.info=`Recherche… ${i} / ${SECTIONS.length} documents`;updInfo();
+  SRCH.sb=cur().s.book;SRCH.sk=cur().s.key;const DOCS=SECTIONS.filter(x=>inScope(x));
+  for(const s of DOCS){if(run!==SRCH.run)return;i++;SRCH.info=`Recherche… ${i} / ${DOCS.length} document${DOCS.length>1?'s':''}`;updInfo();
     let T;try{T=await pageTexts(s)}catch(e){continue}
-    for(const n of s.pages){let tx=T[Math.floor(n)]||'';if(tx.trim().length<20){const o=await cGet('ocr:'+pid(s.key,n));if(o&&o.text)tx=o.text}const k=countIn(tx,q);if(k){SRCH.hits.set(pid(s.key,n),k);SRCH.pages++;SRCH.total+=k;OPEN.add(s.key);OPEN.add('m:'+s.book)}}}
+    for(const n of s.pages){if(!inScope(s,n))continue;let tx=T[Math.floor(n)]||'';if(tx.trim().length<20){const o=await cGet('ocr:'+pid(s.key,n));if(o&&o.text)tx=o.text}const k=countIn(tx,q);if(k){SRCH.hits.set(pid(s.key,n),k);SRCH.pages++;SRCH.total+=k;OPEN.add(s.key);OPEN.add('m:'+s.book)}}}
   if(run!==SRCH.run)return;SRCH.done=true;
   SRCH.info=SRCH.pages?`<b>${SRCH.total}</b> fois sur <b>${SRCH.pages}</b> page${SRCH.pages>1?'s':''}`:'Aucune page avec ce mot (les pages scannées sans texte ne sont pas lues).';
   renderSide();render()}
@@ -435,7 +444,14 @@ function searchBox(){const w=h('div','');const f=h('form','srch');
   x.onclick=()=>{SRCH.raw='';SRCH.info='';doSearch('')};
   f.onsubmit=e=>{e.preventDefault();SRCH.raw=inp.value;doSearch(inp.value)};
   const up=h('button','','▲'),dn=h('button','','▼');up.type=dn.type='button';up.title='Endroit précédent';dn.title='Endroit suivant';up.onclick=()=>hitStep(-1);dn.onclick=()=>hitStep(1);
-  f.append(inp,go_,up,dn,x);w.append(f);const inf=h('p','srchInfo');inf.innerHTML=SRCH.q?(SRCH.info||''):'';w.append(inf);const oi=h('p','ocrInfo');w.append(oi);setTimeout(ocrInfo);return w}
+  f.append(inp,go_,up,dn,x);w.append(f);
+  const sc=h('div','srchScope');sc.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0;font-size:13px';
+  const sel=h('select');sel.innerHTML='<option value="all">Partout</option><option value="mat">Cette matière</option><option value="doc">Ce PDF</option>';sel.value=SRCH.scope.k;sel.style.width='auto';
+  const pa=h('input'),pz=h('input');[pa,pz].forEach((e,j)=>{e.type='number';e.min=1;e.placeholder=j?'fin':'début';e.style.width='64px';e.value=j?SRCH.scope.z:SRCH.scope.a;e.addEventListener('keydown',ev=>ev.stopPropagation())});
+  const pl=h('span','','pages');const tog=()=>{const d=sel.value==='doc';pa.hidden=pz.hidden=pl.hidden=!d};tog();
+  const again=()=>{SRCH.scope={k:sel.value,a:pa.value,z:pz.value};tog();if(SRCH.raw)doSearch(SRCH.raw)};sel.onchange=again;pa.onchange=pz.onchange=again;
+  sc.append(h('span','','Chercher dans'),sel,pl,pa,pz);w.append(sc);
+  const tip=h('p','hint','Astérisque : <b>mot*</b> commence par · <b>*mot</b> finit par · <b>*mot*</b> contient');tip.style.cssText='font-size:11.5px;margin:0 0 4px';w.append(tip);const inf=h('p','srchInfo');inf.innerHTML=SRCH.q?(SRCH.info||''):'';w.append(inf);const oi=h('p','ocrInfo');w.append(oi);setTimeout(ocrInfo);return w}
 /* ▲ ▼ : d'un endroit trouvé à l'autre, en commençant par le document ouvert */
 let HITPOS=-1;
 function hitList(){const out=[],c=cur(),i0=SEQ.findIndex(x=>x.s===c.s);
@@ -476,8 +492,8 @@ async function ocrLayer(el,id,before){try{const o=await cGet('ocr:'+id);if(!o||!
 function markWord(tl){const q=SRCH.q;if(!q)return;
   tl.querySelectorAll('span').forEach(sp=>{if(sp.children.length)return;const t=sp.textContent;if(!t)return;
     let nt='',map=[];for(let i=0;i<t.length;i++){const c=nrm(t[i]);for(const ch of c){nt+=ch;map.push(i)}}
-    nt=nt.replace(/\s/g,' ');let i=nt.indexOf(q);if(i<0)return;const parts=[];let last=0;
-    while(i>=0){const a=map[i],b=map[i+q.length-1]+1;if(a>=last){parts.push(esc(t.slice(last,a)),'<mark class="sw">'+esc(t.slice(a,b))+'</mark>');last=b}i=nt.indexOf(q,i+q.length)}
+    nt=nt.replace(/\s/g,' ');const F=findAll(nt,q);if(!F.length)return;const parts=[];let last=0;
+    for(const[i,len]of F){const a=map[i],b=map[i+len-1]+1;if(a>=last){parts.push(esc(t.slice(last,a)),'<mark class="sw">'+esc(t.slice(a,b))+'</mark>');last=b}}
     parts.push(esc(t.slice(last)));sp.innerHTML=parts.join('')})}
 /* ---------- Mosaïque ---------- */
 const OPEN=new Set();
