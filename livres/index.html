@@ -35,6 +35,8 @@ aside{width:300px;flex-shrink:0;overflow:auto;background:var(--panel);border-rig
 .th img{width:100%;height:100%;object-fit:cover;display:block}
 .th.cur{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .th .lab{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:1.2;background:#123a3ed9;color:#fff;padding:2px 3px;text-align:left}
+.dropB{box-shadow:0 -3px 0 #8e44ad}.dropA{box-shadow:0 3px 0 #8e44ad}.dropM{outline:2px dashed #8e44ad}
+details.doc>summary[draggable]{cursor:grab}
 .th .nlk{position:absolute;bottom:3px;left:3px;font-style:normal;font-size:12px;background:#8e44ad;border-radius:7px;padding:0 3px;line-height:16px}
 .th .dot{position:absolute;top:3px;right:3px;min-width:14px;height:14px;border-radius:7px;background:var(--accent);border:1px solid #fff;color:#fff;font:700 9px/12px var(--body);font-style:normal;text-align:center}
 details.sec summary{cursor:pointer;font:700 14px var(--display);margin-bottom:8px}
@@ -529,15 +531,27 @@ function renderSide(force){
       const sm=h('summary','',`<span class="tt" title="${esc(s.title)}">${lv?`<span class="t1">${esc(shortT(s.title))}</span>`:esc(s.title)}<small>${lv?'Livre · ':''}${s.pages.length} pages${n?` · ${n} devoir${n>1?'s':''}`:''}</small></span>`);
       const dm=h('button','dm','⋯');dm.title='Renommer, changer de matière, supprimer';dm.onclick=e=>{e.preventDefault();e.stopPropagation();docMenu(s)};sm.append(dm);
       box.append(sm);
+      /* prendre, tirer, lâcher : changer l'ordre des documents (ou de matière) */
+      sm.draggable=true;sm.ondragstart=e=>{DOCDRAG=s;e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',s.title)}catch(x){}};sm.ondragend=()=>{DOCDRAG=null;document.querySelectorAll('.dropB,.dropA').forEach(x=>x.classList.remove('dropB','dropA'))};
+      box.ondragover=e=>{if(!DOCDRAG||DOCDRAG===s)return;e.preventDefault();e.stopPropagation();const r=box.getBoundingClientRect(),af=e.clientY>r.top+Math.min(r.height,60)/2;box.classList.toggle('dropA',af);box.classList.toggle('dropB',!af)};
+      box.ondragleave=()=>box.classList.remove('dropB','dropA');
+      box.ondrop=e=>{if(!DOCDRAG||DOCDRAG===s)return;e.preventDefault();e.stopPropagation();const af=box.classList.contains('dropA');box.classList.remove('dropB','dropA');moveDoc(DOCDRAG,s,af,s.book)};
       const fill=()=>{if(box._f)return;box._f=1;box.append(mosaic(s));hydrate(box)};
       box.ontoggle=()=>{if(box.open){OPEN.add(s.key);fill()}else OPEN.delete(s.key)};
       if(cur().s===s||OPEN.has(s.key)){box.open=true;fill()}
       wrap.append(box)
     }
+    md.ondragover=e=>{if(DOCDRAG){e.preventDefault();md.classList.add('dropM')}};md.ondragleave=()=>md.classList.remove('dropM');
+    md.ondrop=e=>{md.classList.remove('dropM');if(!DOCDRAG)return;e.preventDefault();moveDoc(DOCDRAG,null,true,code)};
     md.append(wrap);a.append(md)
   }
   a.scrollTop=st
 }
+let DOCDRAG=null;
+function moveDoc(d,target,after,code){const id=cur().id;SECTIONS.splice(SECTIONS.indexOf(d),1);
+  if(target){const k=SECTIONS.indexOf(target);SECTIONS.splice(after?k+1:k,0,d)}else{let k=-1;SECTIONS.forEach((x,i)=>{if(x.book===code)k=i});SECTIONS.splice(k+1,0,d)}
+  const moved=d.book!==code;d.book=code;DOCDRAG=null;saveDocs();const i=SEQ.findIndex(x=>x.id===id);if(i>=0)S.i=i;OPEN.add('m:'+code);renderSide(true);render();
+  toast(moved?`« ${shortT(d.title)} » rangé dans ${MAT[code]?.name||code}`:'Ordre changé ✓')}
 
 /* ---------- Ajouter un PDF (découpé en pages par le site lui-même) ---------- */
 function matSelect(sel){return Object.entries(MAT).map(([c,m])=>`<option value="${esc(c)}"${c===sel?' selected':''}>${esc(c)} · ${esc(m.name)}</option>`).join('')+'<option value="__new">＋ Nouvelle matière…</option>'}
@@ -555,7 +569,7 @@ function addPdf(){
     b.querySelector('#pf').onchange=e=>{const fs=e.target.files;b.querySelector('#ptl').hidden=fs.length>1;if(fs.length===1&&!b.querySelector('#pt').value)b.querySelector('#pt').value=nm(fs[0])};
     const r=h('div','row'),c=h('button','','Annuler'),ok=h('button','on','Importer');c.onclick=close;
     ok.onclick=async()=>{
-      const files=[...b.querySelector('#pf').files];if(!files.length)return toast('Choisis un ou plusieurs fichiers PDF.');
+      const files=[...b.querySelector('#pf').files].sort((x,y)=>x.name.localeCompare(y.name,'fr',{numeric:true,sensitivity:'base'}));if(!files.length)return toast('Choisis un ou plusieurs fichiers PDF.');
       const code=readMat(b);if(!code)return;
       let offline=!navigator.onLine;if(!offline&&!tok())return askToken();
       ok.disabled=c.disabled=true;const pr=b.querySelector('.prog'),pc=b.querySelector('#pcount');pr.hidden=false;
