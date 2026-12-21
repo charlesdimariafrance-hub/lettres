@@ -1,5 +1,5 @@
 /* Lettres : le site s'ouvre aussi sans internet */
-const C='lettres-v6';
+const C='lettres-v7';
 const BASE=['./','index.html','livres/','livres/manifest.json','livres/icon-192.png','livres/icon-512.png','lib/pdf.min.js','lib/pdf.worker.min.js','manifest.json','icon-192.png','icon-512.png'];
 /* la reconnaissance du texte (PDF scannés) : gardée aussi, pour marcher sans internet */
 const OCR=['lib/pdf-lib.min.js','lib/tess/tesseract.min.js','lib/tess/worker.min.js','lib/tess/tesseract-core-lstm.wasm.js','lib/tess/tesseract-core-simd-lstm.wasm.js','lib/tess/lang/fra.traineddata.gz','lib/tess/lang/lat.traineddata.gz','lib/tess/lang/grc.traineddata.gz'];
