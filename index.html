@@ -277,10 +277,13 @@ async function keepCourses(){if(!navigator.onLine)return;
 /* PDF ajoutés hors ligne : envoyés en ligne dès que internet revient */
 const PEND=()=>LS.get('lt_pend')||[];let _sending=null;
 function sendPending(){return _sending||(_sending=(async()=>{try{
-  while(PEND().length&&navigator.onLine){if(!tok())return askToken(()=>sendPending());const it=PEND()[0];const b=await cGet(it.path);
-    if(b){status('Envoi du PDF « '+it.title+' »…');await commitFiles([{path:it.path,bytes:new Uint8Array(b)}],'PDF : '+it.title)}
-    LS.set('lt_pend',PEND().slice(1))}
-  if(!PEND().length&&DIRTY.size){status('Enregistrement…');flush()}
+  const bad=[];
+  for(const it of PEND()){if(!navigator.onLine)break;if(!tok())return askToken(()=>sendPending());
+    try{const b=await cGet(it.path);if(b){status('Envoi du PDF « '+it.title+' »…');await commitFiles([{path:it.path,bytes:new Uint8Array(b)}],'PDF : '+it.title)}
+      LS.set('lt_pend',PEND().filter(x=>x.path!==it.path))}
+    catch(e){if(e?.code==='token')throw e;console.error(e);bad.push(it.title)}}
+  if(DIRTY.size){status('Enregistrement…');flush()}
+  if(bad.length){toast('Pas encore envoyé : '+bad.join(', ')+' — nouvel essai dans 1 minute');setTimeout(()=>sendPending(),60000)}
  }catch(e){status('Hors ligne');if(e?.code==='token')askToken(()=>sendPending());else setTimeout(()=>sendPending(),60000)}finally{_sending=null}})())}
 addEventListener('online',()=>{OFF=false;sendPending().then(()=>{if(DIRTY.size)flush()});keepCourses()});
 addEventListener('offline',()=>status('Hors ligne'));
@@ -358,7 +361,7 @@ const DIRTY=new Set();let flushT=null;
 function stateBytes(){return new TextEncoder().encode(JSON.stringify({docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies,nb:S.nb||null}))}
 function scheduleSave(which){DIRTY.add('d');status('Enregistrement…');clearTimeout(flushT);flushT=setTimeout(flush,1500)}
 async function flush(){if(!DIRTY.size)return;if(document.activeElement?.isContentEditable&&document.visibilityState!=='hidden'&&Date.now()-ACT<3000){clearTimeout(flushT);flushT=setTimeout(flush,2000);return}LS.set(LK('lt_last'),{docs:SECTIONS,mat:MAT,ann:S.ann,copies:S.copies,nb:S.nb||null});LS.set(LK('lt_dirty'),1);
-  if(!navigator.onLine||PEND().length){status('Gardé sur l’appareil (hors ligne)');if(navigator.onLine)sendPending();return}
+  if(!navigator.onLine){status('Gardé sur l’appareil (hors ligne)');return}if(PEND().length)sendPending();
   DIRTY.clear();
   try{await commitFiles([{path:STATE,bytes:await enc(stateBytes())}],'Notes');LS.del(LK('lt_dirty'));status('Enregistré ✓')}
   catch(e){DIRTY.add('d');if(e?.code==='token'){status('Non enregistré');askToken(()=>flush())}else{status('Gardé sur l’appareil (pas de connexion)');setTimeout(()=>{if(DIRTY.size)flush()},60000)}}}
