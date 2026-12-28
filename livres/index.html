@@ -56,6 +56,7 @@ main{flex:1;min-width:0;overflow:auto;position:relative}
 .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
 .textLayer span.markedContent{top:0;height:0}
 .textLayer ::selection{background:rgba(30,110,255,.32);color:transparent}
+.pdfLinks{position:absolute;inset:0;pointer-events:none;z-index:1}.pdfLinks a{position:absolute;pointer-events:auto;cursor:pointer;border-radius:4px}.pdfLinks a:hover,.pdfLinks a:focus-visible{background:rgba(46,158,91,.16);outline:1.5px solid rgba(46,158,91,.55)}
 .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:-1;cursor:default;user-select:none}
 .textLayer.selecting .endOfContent{top:0}
 .it{position:absolute;border:0;padding:0;background:transparent;border-radius:2px}
@@ -317,6 +318,16 @@ async function textLayer(el,id,before){try{const[,key,n]=id.match(/^(.*)-(\d{3})
   tl.addEventListener('mousedown',()=>tl.classList.add('selecting'));addEventListener('mouseup',()=>tl.classList.remove('selecting'));
   tl.addEventListener('pointerdown',e=>e.stopPropagation());
  }catch(e){console.warn('texte',e)}}
+/* Liens contenus dans le PDF : vers une autre page du même PDF, ou vers internet */
+async function linkLayer(el,id,before){try{const[,key,n]=id.match(/^(.*)-(\d{3})b?$/);const doc=await pdfDoc(key),pg=await doc.getPage(+n),v=pg.getViewport({scale:1});
+  const L=(await pg.getAnnotations({intent:'display'})).filter(a=>a.subtype==='Link'&&(a.dest||/^https?:/i.test(a.url||'')));if(!L.length)return;
+  const box=h('div','pdfLinks');
+  for(const a of L){const[x0,y0,x1,y1]=v.convertToViewportRectangle(a.rect),e=h('a');e.style.cssText=`left:${Math.min(x0,x1)/v.width*100}%;top:${Math.min(y0,y1)/v.height*100}%;width:${Math.abs(x1-x0)/v.width*100}%;height:${Math.abs(y1-y0)/v.height*100}%`;
+    e.addEventListener('pointerdown',ev=>ev.stopPropagation());
+    if(a.dest){e.href='#';e.setAttribute('aria-label','Ouvrir la page liée');e.onclick=async ev=>{ev.preventDefault();ev.stopPropagation();try{const d=typeof a.dest==='string'?await doc.getDestination(a.dest):a.dest;if(!d)return;const k=typeof d[0]==='object'?await doc.getPageIndex(d[0]):d[0],i=SEQ.findIndex(x=>x.id===pid(key,k+1));if(i>=0)go(i)}catch(x){console.warn('lien',x)}}}
+    else{e.href=a.url;e.target='_blank';e.rel='noopener noreferrer';e.title=a.url;e.onclick=ev=>ev.stopPropagation()}
+    box.append(e)}
+  el.insertBefore(box,before)}catch(e){console.warn('liens',e)}}
 /* Reconnaissance du texte d'une zone (pour les PDF scannés) : tout se passe sur l'ordinateur */
 const OCRL={fra:'Français',lat:'Latin',grc:'Grec ancien'};let _tw=null,_twl='';
 function tessWorker(l){if(_tw&&_twl===l)return _tw;if(_tw)_tw.then(w=>w.terminate()).catch(()=>{});_twl=l;
@@ -957,7 +968,7 @@ function sheet(path,store,teacherMedia){
   const el=h('div','sheet'),img=h('img');img.alt='';img.dataset.b=path;
   img.onload=()=>el.style.minHeight='0';
   const layer=h('div','layer');el.append(img,layer);
-  if(String(path).startsWith('pdf:')){textLayer(el,path.slice(4),layer);ocrLayer(el,path.slice(4),layer)}
+  if(String(path).startsWith('pdf:')){textLayer(el,path.slice(4),layer);ocrLayer(el,path.slice(4),layer);linkLayer(el,path.slice(4),layer)}
   const items=()=>store.get();
   const P=(e,x,y)=>{e.style.left=x*100+'%';e.style.top=y*100+'%'};
   const draw=()=>{
@@ -1156,7 +1167,7 @@ function pageStack(stg,s,ui){
   let rq=0;const onScroll=()=>{if(rq)return;rq=requestAnimationFrame(()=>{rq=0;if(LIVE!==api)return;const y=m.getBoundingClientRect().top+m.clientHeight*.35;
     for(const w of W.values()){const r=w.getBoundingClientRect();if(r.top<=y&&r.bottom>y){setCur(+w.dataset.i);break}}})};
   m.addEventListener('scroll',onScroll,{passive:true});
-  const api={s,has:i=>W.has(i),to:(i)=>{const w=W.get(i);if(!w)return;mk(w);setCur(i);w.scrollIntoView({block:'start'});m.scrollTop-=8},stop:()=>{near.disconnect();far.disconnect();m.removeEventListener('scroll',onScroll)}};
+  const api={s,has:i=>W.has(i),to:(i)=>{const w=W.get(i);if(!w)return;mk(w);setCur(i);w.scrollIntoView({block:'start'});const br=m.querySelector('.bar');m.scrollTop-=8+(br&&getComputedStyle(br).position==='sticky'?br.offsetHeight:0)},stop:()=>{near.disconnect();far.disconnect();m.removeEventListener('scroll',onScroll)}};
   if(LIVE)LIVE.stop();LIVE=api;
   const w0=W.get(S.i);if(w0){mk(w0);requestAnimationFrame(()=>{w0.scrollIntoView({block:'start'});m.scrollTop-=8})}
 }
