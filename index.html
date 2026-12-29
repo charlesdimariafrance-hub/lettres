@@ -33,6 +33,8 @@ aside{width:300px;flex-shrink:0;overflow:auto;background:var(--panel);border-rig
 .mos{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
 .th{position:relative;padding:0;border:2px solid transparent;border-radius:4px;background:var(--paper);overflow:hidden;aspect-ratio:3/4.2}
 .th img{width:100%;height:100%;object-fit:cover;display:block}
+/* PDF en paysage : 2 grandes cases par ligne */
+.mos.pays{grid-template-columns:repeat(2,1fr);gap:7px}.mos.pays .th{aspect-ratio:842/595}
 .th.cur{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .th .lab{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:1.2;background:#123a3ed9;color:#fff;padding:2px 3px;text-align:left}
 .dropB{box-shadow:0 -3px 0 #8e44ad}.dropA{box-shadow:0 3px 0 #8e44ad}.dropM{outline:2px dashed #8e44ad}
@@ -517,7 +519,8 @@ function markWord(tl){const q=SRCH.q;if(!q)return;
 /* ---------- Mosaïque ---------- */
 const OPEN=new Set();
 function mosaic(s){
-  const g=h('div','mos');
+  const PY=LS.get('lt_pays')||{},g=h('div','mos'+(PY[s.key]?' pays':''));
+  g.addEventListener('load',e=>{const b=e.target.closest&&e.target.closest('.th'),im=e.target;if(!b||b.dataset.id!==pid(s.key,s.pages[0])||!im.naturalWidth)return;const w=im.naturalWidth>im.naturalHeight*1.1;if(w===g.classList.contains('pays'))return;g.classList.toggle('pays',w);const m=LS.get('lt_pays')||{};if(w)m[s.key]=1;else delete m[s.key];LS.set('lt_pays',m)},true);
   for(const n of s.pages){
     const id=pid(s.key,n),hc=SRCH.q?(SRCH.hits.get(id)||0):-1,b=h('button','th'+(cur().id===id?' cur':'')+(hc>0?' hit':hc===0&&SRCH.done?' nohit':''));
     const rem=(S.ann[id]||[]).filter(hasContent).length;
